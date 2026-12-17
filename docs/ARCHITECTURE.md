@@ -4,19 +4,20 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-`patches/0001-ime-opencode.patch` modifica exactamente:
+`patches/0001-termux-kitty-ime.patch` (contra `termux-app 29e2f153`) es la implementación completa. Se compone de dos capas:
 
-| Archivo | Cambio |
-|---|---|
-| `app/src/main/java/com/termux/app/TermuxActivity.java` | Detección de OpenCode en primer plano vía `/proc` en hilo trabajador y activación de `TerminalView.setUseTextInputType()`. |
-| `app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java` | El pegado de portapapeles pasa por `TerminalView.pasteText()`. |
-| `app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java` | El pegado de portapapeles pasa por `TerminalView.pasteText()`. |
-| `terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java` | Nuevo `getScreenRowText(int)` para leer una fila renderizada sin espacios finales. |
-| `terminal-view/src/main/java/com/termux/view/TerminalView.java` | Núcleo: `TerminalInputConnection`, espejo, resync, detección de prompt/caret/placeholder, toque, teclado, historial y portapapeles. |
-| `terminal-view/src/main/java/com/termux/view/ImePromptText.java` | Utilidades puras: grafemas, ancho de columnas, wrap, mapeo de columnas, reconstrucción multilínea, `syncRange`, detección de placeholder. |
-| `terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java` | 10 tests JVM de las utilidades de texto. |
+1. **Renderer y protocolos de imagen** (port de Termux Launcher v1.3.0, commit `6779459`): reemplaza `terminal-emulator/src/main` y `terminal-view/src/main` completos (Kitty graphics, Sixel/iTerm, `KittyGraphicsProtocol`, `KittyImageStore`, `KittyPlacement`, `KittyUnicodePlaceholder`, `KittyLayerPainter`, `TerminalRenderer` cacheado, `RowRenderCache`, `TerminalRowNodes`, recursos de `terminal-view`, tests adaptados). Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
+2. **IME/Gboard sobre esa base**:
+   - `TerminalView.java`: bloque IME re-aplicado sobre el `TerminalView` de Termux Launcher (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial y portapapeles), más wrappers de compatibilidad (`setTypeface(Typeface)`, `requestAutoFillUsername/Password`).
+   - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras y 10 tests JVM.
+   - `TerminalBuffer.java`: `getScreenRowText(int)` añadido al buffer del renderer nuevo.
+   - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador y activación de `TerminalView.setUseTextInputType()`.
+   - `TermuxTerminalViewClient.java` / `TermuxTerminalSessionActivityClient.java`: pegado a través de `TerminalView.pasteText()`; `onPasteRequest()` redirige al `doPaste()` del renderer nuevo.
+   - `TermuxTerminalSessionClientBase.java`: se eliminan `@Override hasLogLevelDebug()/hasLogLevelVerbose()` porque la interfaz del módulo Launcher ya no los declara.
+   - `app/build.gradle`: `versionCode 1020`.
+   - `terminal-emulator/src/test`: adaptaciones mínimas para el módulo Launcher (`boldWithBright=false`, payload OSC52 de 35000, expectativa `\033[32~` para SYSRQ).
 
-El resto de archivos que difieren en la rama de referencia respecto al snapshot inicial son el sync oficial de upstream (`TerminalBitmap`, `TerminalSixel`, TIFF, etc.), no parte del IME.
+`patches/0002-ci-ime-build.patch` solo añade la rama al CI y el draft release `ime-opencode-1020-test`.
 
 ## Flujo general
 
@@ -156,14 +157,17 @@ Efecto en todo el flujo:
 - `scheduleMirrorResyncFromScreen()`: 180 ms tras teclas que pueden cerrar menús/diálogos.
 - `onScreenUpdated()` (en `TerminalView`) programa un chequeo a 120 ms tras cada actualización de pantalla.
 - `LOCAL_IME_SETTLE_MS = 350`: si hubo una acción local reciente, el resync se reprograma para no leer un frame viejo antes de que OpenCode dibuje el cambio.
+- `mHiddenPromptUi`: estado del foco cuando un menú/diálogo tapa la caja del prompt (por ejemplo `/models` → diálogo `Select model` con campo `Search`). Mientras el prompt está oculto, el espejo pertenece al input de ese diálogo, que empieza vacío.
 
 `resyncMirrorFromScreen()`:
 
-1. Calcula la firma de la pantalla (`buildPromptSignature`): fila final del prompt, texto de filas no vacías y celda de caret. Si no cambió y el espejo está estable, retorna temprano.
-2. Si `findEmptyPromptRow(rows) >= 0` (vacío real o placeholder): si el espejo no está vacío, lo limpia y reinicia el IME. Retorna.
-3. Si el prompt visible coincide con el layout del espejo (`isPromptVisibleOnScreen`): adopta/restaura espacios finales y sincroniza el caret desde la celda renderizada.
-4. Si no coincide: intenta `adoptRenderedPromptText()` (una línea) y luego `adoptRenderedMultiLinePrompt()` (varias filas visibles, rechazando si el prompt toca el borde superior porque puede haber filas ocultas); si adopta, reinicia historial y IME.
-5. Al final sincroniza caret y guarda la nueva firma.
+1. Calcula la firma de la pantalla (`buildPromptSignature`): fila final del prompt, texto de filas no vacías y celda de caret.
+2. **Prompt oculto** (`signature == "hidden"`): si es la primera vez (`!mHiddenPromptUi`), marca el flag, reinicia historial, cancela verificación de caret y, si el espejo tenía texto (p. ej. `/models`), lo limpia y llama `requestImeRestart()`. Mientras siga oculto, el resync no adopta nada: el usuario teclea en el campo `Search` y el espejo sigue esos edits localmente (Gboard ve `de`, no `modelsde`). Al volver el prompt visible se limpia el flag y, si se acaba de salir de un diálogo, se pone `mLastLocalImeActionMs = 0` para saltarse el settle y limpiar/adoptar el prompt inmediatamente.
+3. Si la firma no cambió y el espejo está estable, retorna temprano.
+4. Si `findEmptyPromptRow(rows) >= 0` (vacío real o placeholder): si el espejo no está vacío, lo limpia y reinicia el IME. Retorna.
+5. Si el prompt visible coincide con el layout del espejo (`isPromptVisibleOnScreen`): adopta/restaura espacios finales y sincroniza el caret desde la celda renderizada.
+6. Si no coincide: intenta `adoptRenderedPromptText()` (una línea) y luego `adoptRenderedMultiLinePrompt()` (varias filas visibles, rechazando si el prompt toca el borde superior porque puede haber filas ocultas); si adopta, reinicia historial y IME.
+7. Al final sincroniza caret y guarda la nueva firma.
 
 Invariantes importantes:
 
@@ -205,6 +209,7 @@ En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 ## 8. Portapapeles
 
 - `TermuxTerminalViewClient` y `TermuxTerminalSessionActivityClient` ahora llaman `mActivity.getTerminalView().pasteText(text)`.
+- El `TerminalView` de Termux Launcher tiene `doPaste()` → `mClient.onPasteRequest(this)`; nuestro `TermuxTerminalViewClient.onPasteRequest()` redirige a `doPaste()`, que lee el portapapeles y llama `pasteText()`.
 - `TerminalView.pasteText(text)` usa `pasteIntoMirror()` si `mUseTextInputType` está activo; si no, cae al `mEmulator.paste(text)` original.
 - `pasteIntoMirror()` llama `mEmulator.paste(rawText)` para bracketed paste y refleja el texto en el espejo; normaliza CRLF/CR a LF.
 
@@ -221,4 +226,5 @@ En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 - El posicionamiento optimizado del caret usa `Ctrl+A`/`Ctrl+E` (defaults de OpenCode) con verificación posterior y fallback por flechas; si el usuario remapea esos keybinds, el fallback puede requerir más pasos.
 - Los prefijos de placeholder son los de OpenCode actual (`Ask anything… "…"`, `Run a command… "…"`). Si se localizan o cambian, actualizar `ImePromptText.isPromptPlaceholderLine` y el test correspondiente.
 - Los logs de diagnóstico dependen del toggle de Termux y del nivel de log; si se quiere una build 100% sin código de diagnóstico, eliminarlos explícitamente antes de publicar (no recomendado si se quiere depurar).
-- `versionCode` y firma deben respetarse para actualizar sin desinstalar; una build oficial con `versionCode` mayor puede requerir subir el `versionCode` del fork antes de volver a instalar.
+- `versionCode` y firma deben respetarse para actualizar sin desinstalar. La build actual usa `versionCode 1020` (igual que Termux Launcher `com.termux`); una build futura con `versionCode` mayor exige subir el nuestro antes de volver a instalar.
+- Si se instala Termux Launcher, su edición `com.termux` reescribe `~/.termux/termux.properties` con claves `tool:` e iconos Nerd Font; al volver a Termux estándar hay que restaurar `extra-keys = [[ESC, TAB, CTRL, ALT, LEFT, DOWN, UP, RIGHT, KEYBOARD]]` y ejecutar `termux-reload-settings`.

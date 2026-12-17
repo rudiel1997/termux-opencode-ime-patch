@@ -1,19 +1,22 @@
-# Playbook: actualizar Termux y reaplicar el parche IME
+# Playbook: actualizar Termux y reaplicar el parche IME + Kitty
 
-Objetivo: cuando `termux/termux-app` publique cambios (nuevo `master` o release), actualizar la base manteniendo Sixel, el IME/Gboard, la firma y la posibilidad de instalar encima sin desinstalar.
+Objetivo: cuando `termux/termux-app` o `PickleHik3/termux-launcher` publiquen cambios, actualizar la base manteniendo el renderizado Kitty/Sixel + cache de filas, el IME/Gboard, la firma y la posibilidad de instalar encima sin desinstalar.
 
 ## 0. Reglas antes de empezar
 
-- **No desinstalar ni `pm clear`**. El APK nuevo debe tener la misma firma (`testkey_untrusted.jks`) y `versionCode` igual o mayor que el instalado.
+- **No desinstalar ni `pm clear`**. El APK nuevo debe tener la misma firma (`testkey_untrusted.jks`) y un `versionCode` igual o mayor que el instalado.
+- La build de referencia usa `versionCode 1020`, igual que Termux Launcher v1.3.0 (`com.termux`). Si instalaste Termux Launcher o una build con `versionCode N`, el fork debe usar `>= N`.
 - Trabaja siempre en una rama (`ime-opencode-suggestions` o una nueva por versión); no toques `master` de upstream.
 - Haz backup de la rama/parches actuales antes de tocar nada:
   ```bash
   git branch backup-ime-$(date +%Y%m%d)
   ```
 - No instales el APK por ADB en el dispositivo donde corre la sesión de OpenCode; pásalo a `/sdcard/Download/` e instálalo manualmente.
-- No modifiques la configuración ni los datos de OpenCode. Todo el parche es de Termux.
+- No modifiques la configuración ni los datos de OpenCode.
 
-## 1. Traer la base nueva de Termux
+## 1. Traer las bases nuevas
+
+### Termux upstream
 
 ```bash
 git remote add upstream https://github.com/termux/termux-app.git  # solo la primera vez
@@ -21,111 +24,122 @@ git fetch upstream --tags
 git log -1 --oneline upstream/master
 ```
 
-Comprueba que la base sigue teniendo Sixel:
+Verifica que la base siga teniendo Sixel:
 
 ```bash
 git ls-tree -r --name-only upstream/master | grep -E 'TerminalSixel|ITermImage'
-git show upstream/master:terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java | grep -n -i sixel | head
 ```
 
-- Si `upstream/master` trae Sixel (como el `29e2f153` de referencia), úsalo como base.
-- Si quieres una release estable que aún no trae Sixel, hay dos opciones:
-  1. usar `upstream/master` (recomendado para el fork personal), o
-  2. usar el tag estable y aplicar antes los commits Sixel oficiales de `upstream/master` (o mantener la base Sixel del fork anterior).
+### Termux Launcher (renderer Kitty/cache)
 
-## 2. Crear la rama nueva desde la base
+```bash
+git remote add launcher https://github.com/PickleHik3/termux-launcher.git  # solo la primera vez
+git fetch launcher --tags
+git tag --sort=-creatordate | head -10
+```
 
-Opción A — reaplicar el parche sobre la base nueva (recomendado para cambios grandes):
+Anota el tag/commit nuevo de `PickleHik3/termux-launcher`. La referencia actual es `v1.3.0` = `67794593008a8b4e6cac1274085aaeb9347d1976`. Los módulos que se portan son:
+
+- `terminal-emulator/src/main`
+- `terminal-view/src/main`
+
+## 2. Crear la rama desde la base de Termux
+
+Opción A — reaplicar el parche completo sobre `termux/termux-app` nuevo:
 
 ```bash
 git checkout -b ime-opencode-suggestions-<fecha> upstream/master
-git apply --check /ruta/a/termux-opencode-ime-patch/patches/0001-ime-opencode.patch
-git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0001-ime-opencode.patch
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
 ```
 
-Si `git apply` falla en algún archivo, `--3way` deja los conflictos en el índice para resolverlos a mano. Alternativa: usar `git apply --reject` y revisar los `.rej`.
+`patches/0001-termux-kitty-ime.patch` está generado contra `29e2f153` y sustituye los módulos de terminal por los de Termux Launcher v1.3.0 + IME. Si `git apply` falla, `--3way` deja los conflictos en el índice.
 
-Opción B — fusionar/rebase de tu rama existente:
+Opción B — actualizar la rama existente:
 
 ```bash
 git checkout ime-opencode-suggestions
-git fetch upstream
+git fetch upstream launcher --tags
 git rebase --onto upstream/master <base-vieja> ime-opencode-suggestions
 ```
 
-Si el rebase se vuelve caótico, usa `git rerere` y conserva como referencia la rama `backup-ime-*`.
+Si el rebase se vuelve caótico, usa `git rerere` y conserva una rama `backup-ime-*`.
 
-## 3. Resolver conflictos: mapa de puntos calientes
+## 3. Actualizar el renderer desde un Termux Launcher más nuevo
+
+Si cambias el tag de Termux Launcher (por mejoras de Kitty/renderer):
+
+1. Extrae o haz checkout del tag nuevo en un directorio temporal.
+2. Sustituye en tu rama:
+   - `terminal-emulator/src/main` por el del tag nuevo;
+   - `terminal-view/src/main` por el del tag nuevo (incluye `res/`).
+3. Vuelve a aplicar el bloque IME y los ajustes de compatibilidad (sección 4).
+4. Conserva los tests adaptados y ejecuta la matriz de pruebas.
+
+## 4. Resolver conflictos: mapa de puntos calientes
 
 ### `terminal-view/src/main/java/com/termux/view/TerminalView.java`
 
-Es el archivo más grande (≈1650 líneas añadidas). Al resolver conflictos, conserva íntegras estas piezas:
+Es el archivo más grande (~6500 líneas con el renderer Launcher + IME). Al reemplazar por una versión nueva de Launcher, conserva íntegras estas piezas nuestras:
 
-- Campos y helpers de estado IME al inicio de la clase: `mUseTextInputType`, `mTextInputConnection`, `mPersistedText/Cursor`, `mHistoryIndex/Draft`, `mImeRestartPosted`, `requestImeRestart()`, `resetImeMirrorState()`, `setUseTextInputType()`, `pasteText()`.
-- En `onCreateInputConnection()`: rama `if (mUseTextInputType)` con `TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_NORMAL`, `IME_ACTION_SEND`, selección inicial y creación de `TerminalInputConnection`.
-- La clase interna `TerminalInputConnection` completa (espejo, sync, historial, resync, caret, toque, placeholder).
-- En `onScreenUpdated()`: llamada `mTextInputConnection.scheduleMirrorCheck(120)` al final.
-- En `sendMouseEventCode()`: interceptación del clic izquierdo con `handlePromptClickSynchronously()` y llamadas a `scheduleCursorSyncFromScreen()`/`scheduleMirrorResyncFromScreen()`.
-- En `onKeyDown()`: bloque `if (mUseTextInputType && mTextInputConnection != null)` para `DEL`, flechas planas, Enter, Escape; y el `scheduleMirrorCheck(60)` tras `inputCodePoint()`.
-- En `inputCodePoint()`: limpieza del espejo con `Ctrl+C`.
-- Si upstream tocó los métodos de teclado, pegado, selección o cursor, mantén nuestras llamadas dentro de las ramas existentes y vuelve a ejecutar los tests.
+- Campos y helpers IME al inicio: `mUseTextInputType`, `mTextInputConnection`, `mPersistedText/Cursor`, `mHistoryIndex/Draft`, `mImeRestartPosted`, `requestImeRestart()`, `resetImeMirrorState()`, `setUseTextInputType()`, `pasteText()`.
+- `onCreateInputConnection()`: rama `if (mUseTextInputType)` con `TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_NORMAL`, `IME_ACTION_SEND`, selección inicial y creación de `TerminalInputConnection`.
+- La clase interna `TerminalInputConnection` completa (espejo, sync por grafemas, historial, resync, `mHiddenPromptUi`, caret, toque, placeholder).
+- `attachSession()`: reset del espejo si `mUseTextInputType`.
+- `onScreenUpdated()`: llamada `mTextInputConnection.scheduleMirrorCheck(120)`.
+- `sendMouseEventCode()`: interceptación del clic izquierdo con `handlePromptClickSynchronously()` y programación de `scheduleCursorSyncFromScreen()`/`scheduleMirrorResyncFromScreen()`.
+- `onKeyDown()`: bloque `if (mUseTextInputType && mTextInputConnection != null)` para `DEL`, flechas planas, Enter y Escape; y `scheduleMirrorCheck(60)` tras `inputCodePoint()`.
+- `inputCodePoint()`: `originalCodePoint` y limpieza del espejo con `Ctrl+C`.
+- `onDetachedFromWindow()`: `removeCallbacks(mImeRestartRunnable)` y `mTextInputConnection.deactivate()` junto al cleanup de Launcher.
+- Wrappers de compatibilidad con la app Termux estándar:
+  - `setTypeface(Typeface newTypeface)` → `setTypeface(newTypeface, null)`;
+  - `requestAutoFillUsername()` y `requestAutoFillPassword()` → `requestAutoFill(View.AUTOFILL_HINT_*)`.
 
-### `terminal-view/src/main/java/com/termux/view/ImePromptText.java`
+### `terminal-view/src/main/java/com/termux/view/ImePromptText.java` y su test
 
-Archivo nuevo completo. Si upstream no lo toca, no debería dar conflicto; si se añaden utilidades de texto/Unicode en `terminal-emulator`, revisa que `WcWidth` siga disponible.
-
-### `terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java`
-
-Archivo nuevo completo. Al cambiar anchos/grafemas/placeholder, actualiza los tests.
+Archivos nuevos completos; si upstream añade utilidades de texto/Unicode, revisa `WcWidth` y grafemas.
 
 ### `terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java`
 
-Solo debe conservarse el método `getScreenRowText(int externalRow)` (lectura de fila visible, recortando espacios finales). Si upstream añade algo parecido, prefiere su método si devuelve el texto renderizado equivalente y adapta `renderedPromptRow()`.
+Debe conservarse `getScreenRowText(int externalRow)` (lectura de fila visible, recortando espacios finales). Si la versión nueva de Launcher trae un método equivalente, adapta `TerminalView.renderedPromptRow()`.
 
 ### `app/src/main/java/com/termux/app/TermuxActivity.java`
 
-Conserva:
+Conserva el bloque de detección de OpenCode en primer plano:
 
-- imports nuevos (`Handler`, `Looper`, `InputMethodManager`, `FileInputStream`, `StandardCharsets`, `ExecutorService`, `Executors`);
-- campos `mOpencodeInputTypeHandler`, `mOpencodeInputTypeExecutor`, `mIsOpencodeForeground`, `mOpencodeInputTypeCheckInFlight`, `mOpencodeCheckerActive` y `mOpencodeInputTypeChecker`;
-- en `onResume()` / `onStart()`: arranque del checker;
-- en `onStop()`: parada y `removeCallbacks`;
-- en `onDestroy()`: `shutdownNow()`;
+- campos `mOpencodeInputTypeHandler`, `mOpencodeInputTypeExecutor`, `mIsOpencodeForeground`, `mOpencodeInputTypeCheckInFlight`, `mOpencodeCheckerActive`, `mOpencodeInputTypeChecker`;
+- arranque/parada en `onResume()`/`onStart()`/`onStop()`/`onDestroy()`;
 - métodos `readProcFile`, `isOpencodeForeground`, `startOpencodeInputTypeCheck`, `applyOpencodeInputType`.
 
-Si upstream cambia el ciclo de vida o la detección de sesión actual, mantén el chequeo en hilo trabajador y aplica el resultado solo en el hilo principal si la sesión activa no cambió.
+### `TermuxTerminalViewClient.java` y `TermuxTerminalSessionActivityClient.java`
 
-### `app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java` y `TermuxTerminalSessionActivityClient.java`
+- El pegado debe llamar `mActivity.getTerminalView().pasteText(text)`.
+- `TermuxTerminalViewClient` debe sobrescribir:
+  ```java
+  @Override
+  public void onPasteRequest(TerminalView view) { doPaste(); }
+  ```
+  para que el `doPaste()` del `TerminalView` de Launcher pase por el espejo.
+- Importa `com.termux.view.TerminalView`.
 
-Solo debe conservarse el cambio de pegado:
+### `termux-shared/.../TermuxTerminalSessionClientBase.java`
 
-```java
-mActivity.getTerminalView().pasteText(text);
-```
+El módulo Launcher de `TerminalSessionClient` ya no declara `hasLogLevelDebug()/hasLogLevelVerbose()`; si vienen de upstream, elimina esos `@Override` (o adapta según la interfaz nueva) para que compile.
 
-en lugar de llamar directamente a `mEmulator.paste(text)` / `session.getEmulator().paste(text)`. Si upstream añade más sitios de pegado, pásalos también por `pasteText()`.
+### `terminal-emulator/src/test` y `terminal-view/src/test`
 
-### Workflows (`.github/workflows/`)
+- `ImePromptTextTest` se conserva.
+- Adaptaciones necesarias con el módulo Launcher:
+  - `TerminalTestCase`: constructor `new TerminalEmulator(mOutput, false, ...)` (`boldWithBright=false`);
+  - `OperatingSystemControlTest`: payload OSC52 de 35000 bytes fijo (sin `TERMINAL_CONTROL_ARGS__DEFAULT_MAX_LENGTH`);
+  - `KeyHandlerTest`: `KEYCODE_SYSRQ` devuelve `\033[32~` (comportamiento Launcher).
 
-`patches/0002-ci-ime-build.patch` añade:
+### `app/build.gradle` y `.github/workflows/`
 
-- la rama `ime-opencode-suggestions` en `on.push.branches` de `debug_build.yml` y `run_tests.yml`;
-- permiso `contents: write`;
-- un paso que sube el APK `arm64-v8a` a un draft release `ime-opencode-1003-test`;
-- `if: false` en los `upload-artifact` originales para no duplicar artefactos (opcional; puedes quitarlo si prefieres artifacts normales).
-
-Al cambiar el `versionCode`/tag, actualiza el nombre del draft release en el workflow (por ejemplo `ime-opencode-1004-test`) o usa un tag por versión.
-
-## 4. Ajustar `versionCode`, `versionName` y firma
-
-En `app/build.gradle`:
-
-- `versionCode`: debe ser **igual o mayor** que el `versionCode` instalado y, si quieres seguir pudiendo instalar builds oficiales futuras encima, no lo infles más de lo necesario. Referencia: `v0.118.3` oficial es `1002`; la build IME usa `1003`.
-  - Si instalas una build oficial con `versionCode` `N > fork actual`, sube el fork a `N` o `N+1` (Android rechaza `INSTALL_FAILED_VERSION_DOWNGRADE` si bajas).
-  - Si cambias el número del draft release en el workflow, actualiza también `TAG` en `debug_build.yml`.
-- `versionName`: el workflow lo sobrescribe con `TERMUX_APP_VERSION_NAME="<version>+<sha>"`; para builds manuales exporta `TERMUX_APP_VERSION_NAME` igual que el workflow.
-- Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`). Verifica que el APK resultante tenga certificado SHA-256:
-  `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1`.
+- `versionCode`: igual o mayor que el instalado y que Termux Launcher; referencia actual `1020`.
+- `versionName`: el workflow lo sobrescribe con `TERMUX_APP_VERSION_NAME="<version>+<sha>"`.
+- Workflow: el tag del draft release es `ime-opencode-1020-test`; si cambia el `versionCode`, actualiza `TAG` y el título en `debug_build.yml`.
+- Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`); certificado SHA-256 `b6da0148…48ee5e1`.
 
 ## 5. Compilar y ejecutar tests
 
@@ -137,72 +151,61 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-- En Termux, `:app:testDebugUnitTest` falla por el `aapt2` Linux x86_64 (no ejecutable en arm64); es normal.
-- En CI Linux debe correr `:app:testDebugUnitTest` además de `:terminal-view` y `:terminal-emulator`.
-- Si añades tests o tocas `ImePromptText`/placeholder, ejecuta el test concreto:
+- `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64; se valida en CI Linux.
+- Para comprobar la compilación Java de la app localmente:
   ```bash
-  ./gradlew :terminal-view:testDebugUnitTest --tests com.termux.view.ImePromptTextTest --offline
+  ./gradlew :app:compileDebugJavaWithJavac \
+    -Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2 --offline
   ```
+- En CI Linux deben pasar `Build push` y `Unit tests push` (con `:app:testDebugUnitTest`, `:terminal-view` y `:terminal-emulator`).
 
-Build:
+Build de APK: ver [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md).
 
-```bash
-./gradlew assembleDebug
-# o el workflow de GitHub Actions de la rama
-```
-
-## 6. Verificar el APK antes de pasarlo al teléfono
+## 6. Verificar el APK
 
 ```bash
-scripts/verify-apk.sh app/build/outputs/apk/debug/termux-app_*_arm64-v8a.apk
+scripts/verify-apk.sh app/build/outputs/apk/debug/termux-app_*_arm64-v8a.apk 1020
 ```
 
-Debe comprobar:
+Debe comprobar `com.termux`, `versionCode` esperado, `arm64-v8a`, firma v1+v2 con el certificado testkey, presencia en DEX de `isPromptPlaceholderLine`, `mHiddenPromptUi`, `KittyGraphicsProtocol` y `KittyLayerPainter`, y mostrar SHA-256.
 
-- `package: name='com.termux'` y `versionCode` esperado;
-- `native-code: 'arm64-v8a'` y que no haya otras ABIs en `lib/`;
-- firma v1+v2 verificada con el certificado `b6da0148…48ee5e1`;
-- `classes2.dex` contiene `isPromptPlaceholderLine` (si falta, el parche no se aplicó);
-- SHA-256 impreso para apuntarlo.
-
-Copia solo el APK final a `/sdcard/Download/` (no dejes temporales en `/sdcard`), borra el draft release de prueba si lo usaste y limpia temporales propios.
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1020-arm64.apk`, borra el draft release de prueba y limpia temporales.
 
 ## 7. Instalación y prueba real
 
-1. Instala el APK manualmente desde Android encima de la build actual (no desinstales).
-2. Verifica por ADB que la build instalada coincide con el APK:
+1. Instala manualmente el APK encima de la build actual (no desinstales).
+2. Si vienes de Termux Launcher, comprueba/restaura `~/.termux/termux.properties`:
+   ```properties
+   extra-keys = [[ESC, TAB, CTRL, ALT, LEFT, DOWN, UP, RIGHT, KEYBOARD]]
+   ```
+   y ejecuta `termux-reload-settings`. Termux Launcher reescribe ese archivo con claves `tool:` e iconos Nerd Font que Termux estándar no puede dibujar (fila de teclas vacía).
+3. Verifica por ADB que la build instalada coincide con el APK:
    ```bash
-   adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode='
+   adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
-   sha256sum /sdcard/Download/termux-ime-opencode-1003-arm64.apk
+   sha256sum /sdcard/Download/termux-ime-opencode-1020-arm64.apk
    ```
-3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), especialmente:
-   - sesión nueva con placeholder (no debe contaminar Gboard ni el espejo);
-   - toque en placeholder no debe sugerir sus palabras;
-   - escribir/borrar con Gboard deja el prompt y las sugerencias limpias;
-   - abrir/cerrar sesión nueva con `<leader>w` (`Ctrl+X`, `w`) vuelve a la sesión original;
-   - escribir texto real, flechas, historial, `/models` y cancelar con Escape;
-   - comprobar que el keyboard sigue siendo `TYPE_CLASS_TEXT` con OpenCode y que al salir a shell normal se restaura `TYPE_NULL`.
+4. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
+   - sesión nueva con placeholder y toque sobre él;
+   - `/models` + Enter + escribir en `Search` (Gboard debe ver solo lo tecleado en `Search`, no `/models`);
+   - escribir/borrar con Gboard y flechas/historial;
+   - thumbnails/imágenes inline y scroll con muchas fotos (Kitty);
+   - teclas extra visibles;
+   - `/models` con Escape, cambio de pestaña/sesión, portapapeles y salida a shell normal.
 
 ## 8. Si el parche nuevo necesita cambios
 
-- Actualiza la guía/parche en este repo con el diff limpio contra la nueva base:
+- Regenera el parche completo contra la base upstream elegida, limitado a las rutas de la implementación (módulos de terminal, app, shared, gradle y CI):
   ```bash
-  git diff upstream/master..ime-opencode-suggestions > patches/0001-ime-opencode.patch
+  git diff <base-upstream>..ime-opencode-suggestions -- \
+    terminal-emulator/src terminal-view/src \
+    app/src/main/java/com/termux/app/TermuxActivity.java \
+    app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java \
+    app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java \
+    app/build.gradle \
+    termux-shared/src/main/java/com/termux/shared/termux/terminal/TermuxTerminalSessionClientBase.java \
+    > patches/0001-termux-kitty-ime.patch
   ```
-  (o regenera solo los 7 archivos IME para no arrastrar cambios de upstream).
-- Mantén el snapshot de referencia actualizado en `docs/REFERENCE_SNAPSHOT.md` (commit, `versionName`, hash APK, tests).
+- Mantén actualizado `docs/REFERENCE_SNAPSHOT.md` (commit, `versionName`, `versionCode`, hash APK, tests).
 - Nunca subas APKs ni keystores privados al repo público de documentación; usa el repositorio privado del fork para builds.
-
-## 9. Cuando Termux cambie de versión: checklist rápida
-
-- [ ] `upstream/master` descargado y con Sixel verificado.
-- [ ] Rama nueva creada; backup de la anterior.
-- [ ] `patches/0001-ime-opencode.patch` aplicado con `--3way` y conflictos resueltos.
-- [ ] `TerminalBuffer.getScreenRowText` presente.
-- [ ] Tests locales `:terminal-view` y `:terminal-emulator` en verde.
-- [ ] CI `:app:testDebugUnitTest` y Build en verde.
-- [ ] `versionCode` >= instalado; testkey intacta; APK verificado.
-- [ ] Prueba real en POCO/Termux: placeholder, Gboard, toque, historial, `/models`, portapapeles, salida a shell.
-- [ ] Draft release borrado y temporales limpios.
