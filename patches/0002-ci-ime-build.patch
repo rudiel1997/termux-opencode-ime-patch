@@ -1,0 +1,97 @@
+diff --git a/.github/workflows/debug_build.yml b/.github/workflows/debug_build.yml
+index 1e1cedc..e93a9c6 100644
+--- a/.github/workflows/debug_build.yml
++++ b/.github/workflows/debug_build.yml
+@@ -5,10 +5,14 @@ on:
+     branches:
+       - master
+       - 'github-releases/**'
++      - ime-opencode-suggestions
+   pull_request:
+     branches:
+       - master
+ 
++permissions:
++  contents: write
++
+ jobs:
+   build:
+     runs-on: ubuntu-latest
+@@ -84,8 +88,25 @@ jobs:
+             exit_on_error "Generate sha25sums failed for '$APK_VERSION_TAG' release."
+           fi
+ 
++      - name: Upload arm64-v8a APK to draft release
++        if: matrix.package_variant == 'apt-android-7' && (github.ref == 'refs/heads/ime-opencode-suggestions' || (github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'ime-opencode-suggestions'))
++        env:
++          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++          GH_REPO: ${{ github.repository }}
++        run: |
++          set -euo pipefail
++          TAG="ime-opencode-1003-test"
++          APK="${APK_DIR_PATH}/${APK_BASENAME_PREFIX}_arm64-v8a.apk"
++          ls -lh "$APK"
++          if ! gh release view "$TAG" >/dev/null 2>&1; then
++            gh release create "$TAG" --draft --title "Test build 1003 (IME suggestions for opencode)" --notes "Draft test build from ime-opencode-suggestions branch; delete after testing."
++          fi
++          gh release upload "$TAG" "$APK" --clobber
++          echo "Uploaded resource: $APK to $TAG"
++
+       - name: Attach universal APK file
+         uses: actions/upload-artifact@v6
++        if: false
+         with:
+           name: ${{ env.APK_BASENAME_PREFIX }}_universal
+           path: |
+@@ -94,6 +115,7 @@ jobs:
+ 
+       - name: Attach arm64-v8a APK file
+         uses: actions/upload-artifact@v6
++        if: false
+         with:
+           name: ${{ env.APK_BASENAME_PREFIX }}_arm64-v8a
+           path: |
+@@ -102,6 +124,7 @@ jobs:
+ 
+       - name: Attach armeabi-v7a APK file
+         uses: actions/upload-artifact@v6
++        if: false
+         with:
+           name: ${{ env.APK_BASENAME_PREFIX }}_armeabi-v7a
+           path: |
+@@ -110,6 +133,7 @@ jobs:
+ 
+       - name: Attach x86_64 APK file
+         uses: actions/upload-artifact@v6
++        if: false
+         with:
+           name: ${{ env.APK_BASENAME_PREFIX }}_x86_64
+           path: |
+@@ -118,6 +142,7 @@ jobs:
+ 
+       - name: Attach x86 APK file
+         uses: actions/upload-artifact@v6
++        if: false
+         with:
+           name: ${{ env.APK_BASENAME_PREFIX }}_x86
+           path: |
+@@ -126,6 +151,7 @@ jobs:
+ 
+       - name: Attach sha256sums file
+         uses: actions/upload-artifact@v6
++        if: false
+         with:
+           name: ${{ env.APK_BASENAME_PREFIX }}_sha256sums
+           path: |
+diff --git a/.github/workflows/run_tests.yml b/.github/workflows/run_tests.yml
+index 69de025..c5b8514 100644
+--- a/.github/workflows/run_tests.yml
++++ b/.github/workflows/run_tests.yml
+@@ -5,6 +5,7 @@ on:
+     branches:
+       - master
+       - android-10
++      - ime-opencode-suggestions
+   pull_request:
+     branches:
+       - master
