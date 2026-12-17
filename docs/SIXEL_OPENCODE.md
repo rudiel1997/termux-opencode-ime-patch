@@ -51,22 +51,25 @@ Con `protocol="blocks"` en los thumbnails inline (el visor sigue en `auto`) el s
 
 `packages/tui/src/component/media/viewer.tsx` sigue con `protocol="auto"`; no se toca.
 
-### Estado upstream
+### Estado en Termux
 
 Esta misma corrección se probó primero en el fork de Termux `bd-loser/opencode-bionic` (PR #8, fusionado):
 
 - https://github.com/bd-loser/opencode-bionic/pull/8
 
-Enviado al OpenCode oficial (`anomalyco/opencode`, rama `dev`):
+Enviado al paquete oficial `opencode` de Termux (`termux/termux-packages`), cuyo mantenedor es **Gouranga Das Samrat** (`@GourangaDasSamrat`):
 
-- Issue: https://github.com/anomalyco/opencode/issues/72082
-- PR: https://github.com/anomalyco/opencode/pull/72084
-- Autor: `rudiel1997` (fork público `rudiel1997/opencode`, rama `termux-media-blocks`).
+- Issue: https://github.com/termux/termux-packages/issues/34340
+- PR: https://github.com/termux/termux-packages/pull/34341
+  - añade `packages/opencode/media-blocks-thumbnails.patch` (el mismo parche de una línea);
+  - sube `TERMUX_PKG_REVISION` de 3 a 4 para reconstruir el paquete `2.5.1-4`;
+  - deja el visor a pantalla completa en `protocol="auto"`.
+- Autor: `rudiel1997` (fork `rudiel1997/termux-packages`, rama `opencode-media-blocks`).
 
-Cuando el PR upstream sea aceptado, este parche opcional ya no será necesario; si sigues usando una build de OpenCode anterior, puedes aplicarlo en tu copia local de OpenCode:
+Mientras el PR se revisa/fusiona, el parche se puede aplicar manualmente en una copia local de OpenCode (o en el árbol del paquete Termux):
 
 ```bash
 git apply /ruta/a/termux-opencode-ime-patch/patches/optional-opencode-media-blocks.patch
 ```
 
-Esto es independiente del parche de Termux: no cambies el APK de Termux para esto.
+Esto es independiente del parche de IME de Termux: no cambies el APK de Termux para esto.
