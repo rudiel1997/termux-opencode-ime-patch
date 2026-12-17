@@ -174,24 +174,18 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1020-arm64.apk`,
 ## 7. Instalación y prueba real
 
 1. Instala manualmente el APK encima de la build actual (no desinstales).
-2. Si vienes de Termux Launcher, comprueba/restaura `~/.termux/termux.properties`:
-   ```properties
-   extra-keys = [[ESC, TAB, CTRL, ALT, LEFT, DOWN, UP, RIGHT, KEYBOARD]]
-   ```
-   y ejecuta `termux-reload-settings`. Termux Launcher reescribe ese archivo con claves `tool:` e iconos Nerd Font que Termux estándar no puede dibujar (fila de teclas vacía).
-3. Verifica por ADB que la build instalada coincide con el APK:
+2. Verifica por ADB que la build instalada coincide con el APK:
    ```bash
    adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
    sha256sum /sdcard/Download/termux-ime-opencode-1020-arm64.apk
    ```
-4. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
+3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
    - sesión nueva con placeholder y toque sobre él;
    - `/models` + Enter + escribir en `Search` (Gboard debe ver solo lo tecleado en `Search`, no `/models`);
    - escribir/borrar con Gboard y flechas/historial;
    - thumbnails/imágenes inline y scroll con muchas fotos (Kitty);
-   - teclas extra visibles;
    - `/models` con Escape, cambio de pestaña/sesión, portapapeles y salida a shell normal.
 
 ## 8. Si el parche nuevo necesita cambios

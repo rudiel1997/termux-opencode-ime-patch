@@ -61,7 +61,6 @@ Se verificó que el `base.apk` instalado tiene exactamente el mismo SHA-256 que 
 - `/models`: escribir `/models` con Gboard, Enter → diálogo `Select model` con campo `Search` vacío; escribir `de` muestra `de` en el campo y sugerencias `de / dè / se` (no `modelsde` ni texto del prompt). Escape cierra el diálogo y `Ctrl+X`, `w` cierra la pestaña nueva volviendo a la sesión original.
 - Placeholder y escritura Gboard: el fix de placeholder/mirror sigue activo en la build (código `isPromptPlaceholderLine`/`mHiddenPromptUi` presente y probado antes en la misma arquitectura IME).
 - Renderizado de fotos: los thumbnails de imágenes del historial de OpenCode se renderizan inline correctamente con el renderer portado; OpenCode/OpenTUI usa Kitty graphics al estar soportado por el terminal.
-- Teclas extra: Termux Launcher había reescrito `~/.termux/termux.properties` con claves `tool:` e iconos Nerd Font; se restauró `extra-keys = [[ESC, TAB, CTRL, ALT, LEFT, DOWN, UP, RIGHT, KEYBOARD]]`, se ejecutó `termux-reload-settings` y la fila volvió a mostrar `ESC`, `TAB`, `CTRL`, `ALT`, flechas y teclado.
 
 ## Logs de diagnóstico
 

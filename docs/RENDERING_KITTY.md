@@ -48,7 +48,6 @@ La app Termux original (no el launcher de Termux Launcher) necesitó estos ajust
 ## Compatibilidad de actualización
 
 - Termux Launcher edición `com.termux` usa `versionCode 1020` y la misma testkey pública que nuestra build; por eso nuestro fork usa también `1020` y se instala encima conservando datos.
-- Si el usuario instala Termux Launcher entre medias, su app reescribe `~/.termux/termux.properties` con claves `tool:` e iconos Nerd Font; al volver a nuestro Termux estándar hay que restaurar `extra-keys` y ejecutar `termux-reload-settings`.
 - Si Termux Launcher sube de versión/`versionCode` en el futuro, hay que actualizar nuestros módulos y subir el `versionCode` como mínimo al suyo.
 
 ## Cómo actualizar el renderer

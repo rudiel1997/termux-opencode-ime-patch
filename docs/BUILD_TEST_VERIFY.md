@@ -96,12 +96,7 @@ Comprobaciones mínimas:
 1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1020-arm64.apk` (o nombre equivalente).
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.**
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
-4. Si vienes de Termux Launcher, recuerda que pudo reescribir `~/.termux/termux.properties`. Restaura:
-   ```properties
-   extra-keys = [[ESC, TAB, CTRL, ALT, LEFT, DOWN, UP, RIGHT, KEYBOARD]]
-   ```
-   y ejecuta `termux-reload-settings` (o reabre la app). Sin esto, la fila de teclas extra puede salir vacía porque las claves `tool:` e iconos Nerd Font de Termux Launcher no existen en Termux estándar.
-5. Verifica que el APK instalado coincide byte a byte:
+4. Verifica que el APK instalado coincide byte a byte:
 
 ```bash
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
@@ -167,7 +162,6 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 - Salir a Home y volver a Termux con un borrador inocuo: el espejo no debe duplicar ni borrar texto.
 - Salir de OpenCode a shell normal (solo cuando ya no necesites la sesión del agente): verificar que el teclado vuelve a `TYPE_NULL` (sin sugerencias ni barra de Gboard) y que shell normal funciona (Enter, Ctrl+C, flechas, pegado).
 - Pegar texto multilínea (LF y CRLF) desde el portapapeles: debe insertar saltos sin enviar el prompt.
-- Verificar que la fila de teclas extra muestra `ESC`, `TAB`, `CTRL`, `ALT`, flechas y teclado; si aparece vacía, revisar `~/.termux/termux.properties` (ver sección 5).
 
 ### 6.7 Logs/privacidad
 

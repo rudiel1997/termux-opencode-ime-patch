@@ -78,12 +78,9 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `scripts/verify-
 1. **Nunca desinstales ni borres datos** (`pm uninstall`, `pm clear`): se pierde Termux/OpenCode.
 2. **Mantén la misma firma** (`testkey_untrusted.jks`, certificado SHA-256 `b6da0148…48ee5e1`) para instalar encima de la build actual.
 3. **No bajes el `versionCode`** por debajo del instalado. La build de referencia usa `1020` (igual que Termux Launcher `com.termux` v1.3.0). Si instalaste Termux Launcher u otra build con `versionCode N`, el fork debe usar `>= N`.
-4. **Si vienes de Termux Launcher**, ojo: su edición `com.termux` reescribe `~/.termux/termux.properties` (claves `tool:` e iconos Nerd Font) y deja `extra-keys` en blanco en Termux estándar. Restaura:
-   `extra-keys = [[ESC, TAB, CTRL, ALT, LEFT, DOWN, UP, RIGHT, KEYBOARD]]`
-   y ejecuta `termux-reload-settings` (o reabre la app).
-5. **No instales por ADB mientras OpenCode/el agente corre en ese mismo dispositivo**: instalar el APK mata la sesión en curso. Copia el APK a `/sdcard/Download/` e instálalo manualmente desde Android.
-6. **No toques OpenCode** para esta implementación. El parche de IME/render es solo de Termux.
-7. Los logs de diagnóstico del IME están detrás de *Termux → Debugging → Terminal View Key Logging* (desactivado por defecto). Puedes dejarlos compilados para depurar fallos futuros.
+4. **No instales por ADB mientras OpenCode/el agente corre en ese mismo dispositivo**: instalar el APK mata la sesión en curso. Copia el APK a `/sdcard/Download/` e instálalo manualmente desde Android.
+5. **No toques OpenCode** para esta implementación. El parche de IME/render es solo de Termux.
+6. Los logs de diagnóstico del IME están detrás de *Termux → Debugging → Terminal View Key Logging* (desactivado por defecto). Puedes dejarlos compilados para depurar fallos futuros.
 
 ## Actualización futura en 3 pasos
 
