@@ -2,18 +2,18 @@
 
 Guía reproducible y parches autocontenidos para reconstruir la implementación que permite usar **Gboard con sugerencias, autocorrección, dictado por voz, toque, portapapeles, pegado compacto e historial** con la TUI de **OpenCode** dentro de **Termux**, y que además incorpora:
 
-- el **renderizador Kitty graphics + cache de filas** de Termux Launcher para que las fotos se rendericen con el mismo rendimiento y calidad;
+- el **renderizador Kitty graphics + cache de filas** derivado de Termux Launcher v1.3.0 (a su vez basado en el protocolo y adaptaciones de kitty), mantenido en nuestro fork con estrategia híbrida para no perder funcionalidad mientras migramos piezas al renderer oficial;
 - el **dashboard Termux Home / inicio rápido** con overlay nativo opcional, botones de drawer, paleta de comandos, actualización registrada y sesiones recientes de OpenCode.
 
-La implementación se aplica sobre `termux/termux-app` `master` (`29e2f153`, que ya incluye Sixel y TIFF) y sustituye los módulos `terminal-emulator`/`terminal-view` por los de **Termux Launcher v1.3.0** (`PickleHik3/termux-launcher`, commit `6779459`, GPLv3), re-aplicando encima nuestro espejo IME/Gboard, los cambios de la app para el dashboard y la compatibilidad con la app Termux estándar. No requiere modificar OpenCode ni sus datos.
+La implementación se aplica sobre `termux/termux-app` `master` (`e2b18af`, que ya incluye Sixel y TIFF) y sustituye los módulos `terminal-emulator`/`terminal-view` por los de **Termux Launcher v1.3.0** (`PickleHik3/termux-launcher`, commit `6779459`, GPLv3), re-aplicando encima nuestro espejo IME/Gboard, los cambios de la app para el dashboard y la compatibilidad con la app Termux estándar. El renderer queda vendorizado en nuestro fork, sin dependencia de compilación/ejecución con Termux Launcher, y las mejoras aplicables de `termux/termux-app` se revisan y adaptan una a una. No requiere modificar OpenCode ni sus datos.
 
-> **Estado de referencia probado (2026-12-19):** rama privada `ime-opencode-suggestions`, commit `e02738db`, build `0.118.3+e02738d`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
+> **Estado de referencia verificado (2026-12-19):** rama privada `ime-opencode-suggestions`, commit `2522c986` (rebasado sobre `termux-app` `e2b18af`), build `0.118.3+2522c98`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
 
 ## Contenido
 
 | Ruta | Para qué sirve |
 |---|---|
-| [`patches/0001-termux-kitty-ime.patch`](patches/0001-termux-kitty-ime.patch) | Implementación completa: módulos `terminal-emulator`/`terminal-view` con Kitty graphics + renderer optimizado, espejo IME/Gboard (incluido pegado compacto atómico y cursor real), integración en la app, dashboard/acciones rápidas, `versionCode 1002`/`versionName 0.118.3` y tests (128 archivos contra `termux-app 29e2f153`). |
+| [`patches/0001-termux-kitty-ime.patch`](patches/0001-termux-kitty-ime.patch) | Implementación completa: módulos `terminal-emulator`/`terminal-view` con Kitty graphics + renderer optimizado (derivado de Termux Launcher/kitty, con fixes upstream de bitmaps y soporte TIFF conservado), espejo IME/Gboard (incluido pegado compacto atómico y cursor real), integración en la app, dashboard/acciones rápidas, `versionCode 1002`/`versionName 0.118.3` y tests (127 archivos contra `termux-app e2b18af`). |
 | [`patches/0002-ci-ime-build.patch`](patches/0002-ci-ime-build.patch) | CI opcional: tests/build en la rama IME y subida del APK arm64 a un draft release `ime-opencode-1002-test`. |
 | [`patches/optional-opencode-media-blocks.patch`](patches/optional-opencode-media-blocks.patch) | Parche opcional de una línea para OpenCode cuando se usa una build de Termux solo con Sixel: thumbnails inline en `blocks` y visor en `auto`. No es necesario en esta build con Kitty. |
 | [`extras/termux-home/`](extras/termux-home/README.md) | Scripts opcionales del shell para el dashboard Termux Home (`~/bin/termux-home.sh`, `termux-dashboard`, `termux-update`), configuración y fragmento de `.bashrc`. |
@@ -23,12 +23,15 @@ La implementación se aplica sobre `termux/termux-app` `master` (`29e2f153`, que
 | [`docs/BUILD_TEST_VERIFY.md`](docs/BUILD_TEST_VERIFY.md) | Build local/CI, firma/versionCode, verificación de APK y matriz de pruebas reales (incluido dashboard y pegado compacto). |
 | [`docs/SIXEL_OPENCODE.md`](docs/SIXEL_OPENCODE.md) | Base Sixel, Kitty, y estado del reporte/PR enviado al paquete `opencode` de Termux por el lag de thumbnails. |
 | [`docs/REFERENCE_SNAPSHOT.md`](docs/REFERENCE_SNAPSHOT.md) | Datos exactos de la build validada, tests, dispositivo, pruebas reales y riesgos conocidos. |
+| [`LICENSE`](LICENSE) / [`LICENSE.md`](LICENSE.md) | Texto completo GPLv3 y resumen de licencias del repositorio y excepciones heredadas. |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Atribuciones y avisos de Termux, Termux:Monet, Termux Launcher, kitty, Terminal Emulator for Android, AOSP, Ghostty, Windows Terminal y `termux-shared`. |
 | [`scripts/verify-apk.sh`](scripts/verify-apk.sh) | Verificación automática de badging, ABI, firma, SHA-256 y presencia de código IME/Kitty/dashboard en DEX. |
 
 ## Base de Termux y Kitty
 
-- `termux/termux-app` `master` `29e2f153cbc2434c7a448b16125cd800889ccf15` ya contiene Sixel (`TerminalSixel`, `TerminalBitmap`, `TerminalRenderer`) y decodificación TIFF.
-- Para Kitty graphics y el renderer optimizado, el parche usa como base el código de `terminal-emulator`/`terminal-view` de `PickleHik3/termux-launcher` **v1.3.0** (`67794593008a8b4e6cac1274085aaeb9347d1976`), que implementa Kitty graphics Tier 2 + animaciones/placeholders y el cache de filas.
+- `termux/termux-app` `master` `e2b18af452cd4a67e349e85a2de74b226613717b` ya contiene Sixel (`TerminalSixel`, `TerminalBitmap`, `TerminalRenderer`) y decodificación TIFF.
+- Para Kitty graphics y el renderer optimizado, el parche usa como base el código de `terminal-emulator`/`terminal-view` de `PickleHik3/termux-launcher` **v1.3.0** (`67794593008a8b4e6cac1274085aaeb9347d1976`), que implementa Kitty graphics Tier 2 + animaciones/placeholders y el cache de filas. El protocolo y las adaptaciones originales de kitty se documentan en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) y [`docs/RENDERING_KITTY.md`](docs/RENDERING_KITTY.md).
+- **Estrategia híbrida:** conservamos el renderer completo vendorizado en nuestro fork (sin depender de Termux Launcher en build/ejecución) y migramos piezas hacia el renderer oficial de Termux de forma incremental. En el rebase a `e2b18af` revisamos los tres commits nuevos de bitmaps: el fix de texto a la izquierda ya estaba cubierto por el renderer de Launcher y no se duplicó; el batching de celdas bitmap y los overlays de selección/cursor se adaptaron a nuestro renderer; además se conservó el soporte TIFF de upstream en `TiffImage.java`/`TerminalBitmap.decodeByteArray`.
 - OpenCode/OpenTUI en modo `protocol="auto"` elige **Kitty** antes que Sixel; por eso las fotos y thumbnails dejan de redibujarse como mapas de bits Sixel al hacer scroll y pasan por `KittyImageStore`/`KittyPlacement`/`KittyLayerPainter` con caches de filas.
 
 ## Inicio rápido
@@ -39,7 +42,7 @@ Requisitos: `git`, JDK 17, Android SDK/Gradle wrapper del repo (Termux o Linux).
 git clone https://github.com/termux/termux-app.git
 cd termux-app
 git fetch --tags origin
-git checkout -b ime-opencode-suggestions 29e2f153cbc2434c7a448b16125cd800889ccf15
+git checkout -b ime-opencode-suggestions e2b18af452cd4a67e349e85a2de74b226613717b
 
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
 git apply /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
@@ -94,10 +97,12 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `bash scripts/ve
 
 ## Actualización futura en 3 pasos
 
-1. Actualizar la base a `termux/termux-app` `master`/release nuevo (verifica que incluya Sixel) y, si hay mejoras de renderizado, al tag nuevo de `PickleHik3/termux-launcher`.
-2. Aplicar `patches/0001-termux-kitty-ime.patch` con `git apply --3way` (o reemplazar los módulos del renderer y re-aplicar el bloque IME/dashboard) y resolver conflictos con [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
-3. Pasar tests locales + CI, verificar APK y probar en dispositivo con la matriz de [docs/BUILD_TEST_VERIFY.md](docs/BUILD_TEST_VERIFY.md).
+1. Actualizar la base a `termux/termux-app` `master`/release nuevo (verifica que incluya Sixel) y revisar los commits nuevos de `terminal-emulator`/`terminal-view` contra nuestro renderer híbrido para portar solo lo que no esté ya cubierto.
+2. Aplicar `patches/0001-termux-kitty-ime.patch` con `git apply --3way` (o resolver los conflictos de `TerminalRenderer`/`TerminalBuffer`/`TerminalBitmap` manteniendo nuestro renderer y adaptando los fixes upstream aplicables) y seguir [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
+3. Pasar tests locales + CI, verificar APK, actualizar `THIRD_PARTY_NOTICES.md` si cambia la procedencia y probar en dispositivo con la matriz de [docs/BUILD_TEST_VERIFY.md](docs/BUILD_TEST_VERIFY.md).
 
 ## Origen y licencia
 
-Los parches derivan de `termux/termux-app` (GPLv3), de `PickleHik3/termux-launcher` v1.3.0 (`6779459`, GPLv3, del que procede el renderer Kitty/Sixel y el cache de filas) y de la implementación de espejo IME desarrollada para uso personal en `rudiel1997/termux-sixel-arm64`. Consulta [`LICENSE.md`](LICENSE.md) y [docs/RENDERING_KITTY.md](docs/RENDERING_KITTY.md) para atribución y detalles.
+Los parches derivan de `termux/termux-app` (GPL-3.0-only), de `Termux-Monet/termux-monet` y de `PickleHik3/termux-launcher` v1.3.0 (`6779459`, GPL-3.0-only, del que procede el renderer Kitty/Sixel y el cache de filas), de `kovidgoyal/kitty` (GPL-3.0-only, protocolo y adaptaciones como `KittyCursorTrail.java`/animaciones de `KittyImageStore`) y de código heredado de Terminal Emulator for Android y AOSP (Apache-2.0), además de comportamientos inspirados en Ghostty y Windows Terminal (MIT). La implementación propia de espejo IME, dashboard y extras se desarrolló para uso personal en `rudiel1997/termux-sixel-arm64`.
+
+Consulta [LICENSE.md](LICENSE.md), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y [docs/RENDERING_KITTY.md](docs/RENDERING_KITTY.md) para la atribución completa y los textos de licencia.

@@ -8,7 +8,7 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `e02738d`:
+Resultado esperado en la referencia `2522c98`:
 
 - `:terminal-view`: **14 tests** (`ImePromptTextTest`), 0 fallos.
 - `:terminal-emulator`: **147 tests**, 0 fallos.
@@ -31,10 +31,10 @@ El workflow `patches/0002-ci-ime-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia (`e02738d`):
+Runs de referencia (`2522c98`):
 
-- Build push: `50470871612` — success.
-- Unit tests push: `50470871559` — success.
+- Build push: `50493540800` — success.
+- Unit tests push: `50493540792` — success.
 
 Comandos útiles:
 
@@ -84,13 +84,13 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia `0.118.3+e02738d`) |
+| versionName | `0.118.3+<sha>` (referencia `0.118.3+2522c98`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi` y `findPastedTokens` en alguna `classes*.dex` |
 | Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
 | Código Kitty | `KittyGraphicsProtocol` y `KittyLayerPainter` en alguna `classes*.dex` |
-| SHA-256 de referencia | `404c2869ca7cd24f1f5eefdec35e2ed5c88608ee8cc95980cdff6d1ff28a031f` |
+| SHA-256 de referencia | `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3` |
 
 ## 5. Instalación segura
 

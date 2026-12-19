@@ -4,20 +4,22 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-`patches/0001-termux-kitty-ime.patch` (contra `termux/termux-app` `29e2f153`) es la implementación completa (128 archivos, +29168/−5924). Se compone de estas capas:
+`patches/0001-termux-kitty-ime.patch` (contra `termux/termux-app` `e2b18af`) es la implementación completa (127 archivos, +29311/−4512). Se compone de estas capas:
 
-1. **Renderer y protocolos de imagen** (port de Termux Launcher v1.3.0, commit `6779459`): reemplaza `terminal-emulator/src/main` y `terminal-view/src/main` completos (Kitty graphics, Sixel/iTerm, `KittyGraphicsProtocol`, `KittyImageStore`, `KittyPlacement`, `KittyUnicodePlaceholder`, `KittyLayerPainter`, `TerminalRenderer` cacheado, `RowRenderCache`, `TerminalRowNodes`, recursos de `terminal-view`, tests adaptados). Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
+1. **Renderer y protocolos de imagen** (port de Termux Launcher v1.3.0, commit `6779459`, con estrategia híbrida): sustituye `terminal-emulator/src/main` y `terminal-view/src/main` por los módulos de Termux Launcher (Kitty graphics, Sixel/iTerm, `KittyGraphicsProtocol`, `KittyImageStore`, `KittyPlacement`, `KittyUnicodePlaceholder`, `KittyLayerPainter`, `TerminalRenderer` cacheado, `RowRenderCache`, `TerminalRowNodes`, recursos de `terminal-view`, tests adaptados), conservando el soporte TIFF del upstream (`TiffImage.java` + `TerminalBitmap.decodeByteArray`) y adaptando los fixes upstream de bitmaps: `8f175af` ya estaba cubierto por el renderer de Launcher; `b9b45eb` (batching) se portó con `drawBitmapRun()`/`TerminalBuffer.setSixelRect(...)`; `e2b18af` (overlays de selección/cursor) se portó con `drawBitmapOverlayRange()`. Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
 2. **IME/Gboard sobre esa base**:
    - `TerminalView.java`: bloque IME re-aplicado sobre el `TerminalView` de Termux Launcher (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), más wrappers de compatibilidad (`setTypeface(Typeface)`, `requestAutoFillUsername/Password`).
    - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 14 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
-   - `TerminalBuffer.java`: `getScreenRowText(int)` añadido al buffer del renderer nuevo.
+   - `TerminalBuffer.java`: `getScreenRowText(int)` añadido al buffer del renderer nuevo y `setSixelRect(int, long, Rect)` reutilizable para batching de celdas bitmap contiguas.
+   - `TerminalBitmap.java` y `TiffImage.java`: `decodeByteArray(...)` detecta TIFF y conserva el soporte upstream restaurado en el rebase a `e2b18af`.
+   - `TerminalRenderer.java`: adaptaciones de batching (`drawBitmapRun`) y overlays de selección/cursor (`drawBitmapOverlayRange`) sobre el renderer cacheado de Launcher.
    - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador, overlay nativo de inicio, dashboard/acciones rápidas, paleta de comandos, toggle `show_native_home` y apertura directa del dashboard en el arranque en frío.
    - `TermuxTerminalViewClient.java` / `TermuxTerminalSessionActivityClient.java`: pegado a través de `TerminalView.pasteText()`, `addToolSession()` para abrir dashboard/update en una sesión nueva y `onPasteRequest()` redirigido al `doPaste()` del renderer nuevo.
    - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
    - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
    - `TermuxTerminalSessionClientBase.java`: se eliminan `@Override hasLogLevelDebug()/hasLogLevelVerbose()` porque la interfaz del módulo Launcher ya no los declara.
    - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
-   - `terminal-emulator/src/test`: adaptaciones mínimas para el módulo Launcher (`boldWithBright=false`, payload OSC52 de 35000, expectativa `\033[32~` para SYSRQ).
+   - `terminal-emulator/src/test`: adaptaciones mínimas para el módulo Launcher (`boldWithBright=false`, payload OSC52 de 35000, expectativa `\033[32~` para SYSRQ); la suite conserva los 147 tests (más los 14 de `ImePromptTextTest` en `terminal-view`).
 
 `patches/0002-ci-ime-build.patch` solo añade la rama al CI y el draft release `ime-opencode-1002-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
 

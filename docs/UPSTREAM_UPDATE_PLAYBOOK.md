@@ -1,6 +1,6 @@
 # Playbook: actualizar Termux y reaplicar el parche IME + Kitty + dashboard
 
-Objetivo: cuando `termux/termux-app` o `PickleHik3/termux-launcher` publiquen cambios, actualizar la base manteniendo el renderizado Kitty/Sixel + cache de filas, el IME/Gboard (incluido pegado compacto), el dashboard Termux Home, la firma y la posibilidad de instalar encima sin desinstalar.
+Objetivo: cuando `termux/termux-app` o `PickleHik3/termux-launcher` publiquen cambios, actualizar la base manteniendo el renderizado Kitty/Sixel + cache de filas, el IME/Gboard (incluido pegado compacto), el dashboard Termux Home, la firma y la posibilidad de instalar encima sin desinstalar. La estrategia es híbrida: el renderer de Termux Launcher sigue vendorizado en nuestro fork (sin dependencia de compilación/ejecución) y solo se portan piezas o fixes concretos, revisando antes si upstream ya los cubre.
 
 ## 0. Reglas antes de empezar
 
@@ -30,7 +30,7 @@ Verifica que la base siga teniendo Sixel:
 git ls-tree -r --name-only upstream/master | grep -E 'TerminalSixel|ITermImage'
 ```
 
-Base de referencia actual: `29e2f153cbc2434c7a448b16125cd800889ccf15`.
+Base de referencia actual: `e2b18af452cd4a67e349e85a2de74b226613717b`.
 
 ### Termux Launcher (renderer Kitty/cache)
 
@@ -40,10 +40,12 @@ git fetch launcher --tags
 git tag --sort=-creatordate | head -10
 ```
 
-Anota el tag/commit nuevo de `PickleHik3/termux-launcher`. La referencia actual es `v1.3.0` = `67794593008a8b4e6cac1274085aaeb9347d1976`. Los módulos que se portan son:
+Anota el tag/commit nuevo de `PickleHik3/termux-launcher`. La referencia actual es `v1.3.0` = `67794593008a8b4e6cac1274085aaeb9347d1976`; las clases Java de Kitty graphics nacieron en ese fork a partir del commit `2242b8c` (`2026-07-28`). Los módulos cuyo código se portó originalmente son:
 
 - `terminal-emulator/src/main`
 - `terminal-view/src/main`
+
+En el flujo híbrido **no se reemplazan estos módulos completos en cada actualización**: se revisan los commits nuevos y se porta solo la pieza necesaria, conservando nuestros cambios locales (IME, dashboard, TIFF, batching/overlays).
 
 ## 2. Crear la rama desde la base de Termux
 
@@ -56,7 +58,7 @@ git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0002-ci-ime-build.patch
 ```
 
-`patches/0001-termux-kitty-ime.patch` está generado contra `29e2f153` y sustituye los módulos de terminal por los de Termux Launcher v1.3.0 + IME + dashboard. Si `git apply` falla, `--3way` deja los conflictos en el índice. `patches/0002-ci-ime-build.patch` añade la rama al CI y el draft release `ime-opencode-1002-test`.
+`patches/0001-termux-kitty-ime.patch` está generado contra `e2b18af` y sustituye los módulos de terminal por los de Termux Launcher v1.3.0 + IME + dashboard. Si `git apply` falla, `--3way` deja los conflictos en el índice. `patches/0002-ci-ime-build.patch` añade la rama al CI y el draft release `ime-opencode-1002-test`.
 
 Opción B — actualizar la rama existente:
 
@@ -68,16 +70,36 @@ git rebase --onto upstream/master <base-vieja> ime-opencode-suggestions
 
 Si el rebase se vuelve caótico, usa `git rerere` y conserva una rama `backup-ime-*`.
 
-## 3. Actualizar el renderer desde un Termux Launcher más nuevo
+## 3. Revisar cambios nuevos de Termux o Termux Launcher (flujo híbrido)
 
-Si cambias el tag de Termux Launcher (por mejoras de Kitty/renderer):
+El renderer vive vendorizado en nuestro fork como código derivado de Termux Launcher v1.3.0,
+con los ajustes propios (IME/dashboard), el soporte TIFF restaurado y los fixes upstream de
+bitmaps adaptados. Para actualizar:
 
-1. Extrae o haz checkout del tag nuevo en un directorio temporal.
-2. Sustituye en tu rama:
-   - `terminal-emulator/src/main` por el del tag nuevo;
-   - `terminal-view/src/main` por el del tag nuevo (incluye `res/`).
-3. Vuelve a aplicar el bloque IME, el dashboard y los ajustes de compatibilidad (sección 4).
-4. Conserva los tests adaptados y ejecuta la matriz de pruebas.
+1. Actualiza la base de `termux/termux-app` y examina los commits nuevos de
+   `terminal-emulator/src/main`, `terminal-view/src/main` y de la app. Clasifica cada uno:
+   - **ya cubierto** por el renderer de Launcher (no duplicar);
+   - **necesita adaptación** al renderer cacheado (portar solo la pieza);
+   - **exclusivo del renderer antiguo** (descartar o estudiar si aporta algo).
+2. No sustituyas los módulos completos por los de un tag nuevo de Termux Launcher a ciegas. Si
+   un commit nuevo de Launcher/kitty aporta una capacidad necesaria, haz checkout del commit
+   exacto, porta solo esa pieza y anota el commit/atribución en `THIRD_PARTY_NOTICES.md`.
+3. Mantén siempre el bloque IME, el dashboard, `TiffImage.java` y
+   `TerminalBitmap.decodeByteArray(...)` (detección TIFF), además del batching de celdas bitmap
+   contiguas (`drawBitmapRun()`/`TerminalBuffer.setSixelRect(...)`) y los overlays de
+   selección/cursor (`drawBitmapOverlayRange()`) si sigues usando el renderer cacheado.
+4. Ejecuta tests locales/CI y la matriz de pruebas (sección 5 y [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md)),
+   incluyendo la visualización de thumbnails con muchas fotos y, si tocas `TerminalBitmap`, una
+   prueba TIFF.
+
+Ejemplo del rebase a `e2b18af` (2026-12-19):
+
+- `8f175af` (texto a la izquierda de un bitmap): ya cubierto por el renderer de Termux Launcher;
+  no se duplicó.
+- `b9b45eb` (batching de celdas bitmap contiguas): adaptado con `TerminalRenderer.drawBitmapRun()`
+  y `TerminalBuffer.setSixelRect(int, long, Rect)`.
+- `e2b18af` (overlays de selección/cursor sobre celdas bitmap): adaptado con
+  `drawBitmapOverlayRange()` en los caminos directo y cacheado de `TerminalRenderer`.
 
 ## 4. Resolver conflictos: mapa de puntos calientes
 
@@ -115,7 +137,13 @@ Archivos nuevos completos (14 tests). Si upstream añade utilidades de texto/Uni
 
 ### `terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java`
 
-Debe conservarse `getScreenRowText(int externalRow)` (lectura de fila visible, recortando espacios finales). Si la versión nueva de Launcher trae un método equivalente, adapta `TerminalView.renderedPromptRow()`.
+Debe conservarse `getScreenRowText(int externalRow)` (lectura de fila visible, recortando espacios finales) y `setSixelRect(int, long, Rect)` reutilizable para el batching de celdas bitmap contiguas. Si la versión nueva de Launcher trae métodos equivalentes, adapta `TerminalView.renderedPromptRow()` y `TerminalRenderer.drawBitmapRun()`.
+
+### `terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java` y `TiffImage.java`
+
+- Conserva `TiffImage.java` del upstream y la detección TIFF en `TerminalBitmap.decodeByteArray(...)`; las llamadas de decodificación deben pasar por `decodeByteArray` para no perder TIFF.
+- Los `catch` de decodificación usan `Throwable` porque los decodificadores nativos/Android pueden lanzar errores además de excepciones.
+- Al tocar `TerminalRenderer`, mantén `drawBitmapRun()` y `drawBitmapOverlayRange()` (caminos directo y cacheado) y la invalidación del nodo de imágenes cuando cambia cursor o selección.
 
 ### `app/src/main/java/com/termux/app/TermuxActivity.java` y recursos de la app
 
@@ -236,5 +264,5 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.a
   git apply --check patches/0001-termux-kitty-ime.patch
   git apply --check patches/0002-ci-ime-build.patch
   ```
-- Mantén actualizado `docs/REFERENCE_SNAPSHOT.md` (commit, `versionName`, `versionCode`, hash APK, tests).
+- Mantén actualizado `docs/REFERENCE_SNAPSHOT.md` (commit, `versionName`, `versionCode`, hash APK, tests) y `THIRD_PARTY_NOTICES.md` si cambia la procedencia del código.
 - Nunca subas APKs ni keystores privados al repo público de documentación; usa el repositorio privado del fork para builds.

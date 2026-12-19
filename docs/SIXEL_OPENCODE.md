@@ -2,14 +2,14 @@
 
 ## 1. Sixel y Kitty en Termux
 
-El soporte Sixel ya está en el `master` oficial de `termux/termux-app` (`29e2f153`, 2026-12-11):
+El soporte Sixel ya está en el `master` oficial de `termux/termux-app` (`e2b18af`, 2026-12-12):
 
 - `terminal-emulator/src/main/java/com/termux/terminal/TerminalSixel.java`
-- `terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java`
+- `terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java` (con decodificación TIFF añadida en `29e2f153`, que nuestro parche conserva vía `TiffImage.java`/`decodeByteArray`)
 - `terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java` (métodos `sixelStart`/`sixelEnd`/`getSixelBitmap`/`getSixelRect`)
 - `terminal-view/src/main/java/com/termux/view/TerminalRenderer.java`
 
-Nuestro parche `patches/0001-termux-kitty-ime.patch` va más allá: incorpora el **renderizador Kitty graphics + Sixel/iTerm + cache de filas** de `PickleHik3/termux-launcher` v1.3.0 (`67794593008a8b4e6cac1274085aaeb9347d1976`), por lo que OpenCode/OpenTUI detecta `kitty_graphics` y usa Kitty en lugar de Sixel para las fotos. Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
+Nuestro parche `patches/0001-termux-kitty-ime.patch` va más allá: mantiene vendorizado con estrategia híbrida el **renderizador Kitty graphics + Sixel/iTerm + cache de filas** derivado de `PickleHik3/termux-launcher` v1.3.0 (`67794593008a8b4e6cac1274085aaeb9347d1976`), con fixes upstream de bitmaps adaptados y TIFF conservado, por lo que OpenCode/OpenTUI detecta `kitty_graphics` y usa Kitty en lugar de Sixel para las fotos. Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
 
 ## 2. Por qué Kitty mejora las fotos en OpenCode
 
