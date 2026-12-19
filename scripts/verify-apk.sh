@@ -53,8 +53,8 @@ if [ "$CERT" != "$EXPECTED_CERT" ]; then
 fi
 echo "signer cert OK: $CERT"
 
-echo "== IME + Kitty renderer code in DEX =="
-for marker in isPromptPlaceholderLine mHiddenPromptUi KittyGraphicsProtocol KittyLayerPainter; do
+echo "== IME + dashboard + Kitty renderer code in DEX =="
+for marker in isPromptPlaceholderLine mHiddenPromptUi findPastedTokens openDashboardSession KittyGraphicsProtocol KittyLayerPainter; do
   if unzip -p "$APK" 'classes*.dex' 2>/dev/null | grep -a "$marker" >/dev/null; then
     echo "OK: $marker found in DEX"
   else

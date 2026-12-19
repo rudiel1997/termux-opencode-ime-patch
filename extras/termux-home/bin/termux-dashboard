@@ -1,0 +1,3 @@
+#!/data/data/com.termux/files/usr/bin/bash
+. "$HOME/bin/termux-home.sh"
+termux_dashboard_menu "$@"

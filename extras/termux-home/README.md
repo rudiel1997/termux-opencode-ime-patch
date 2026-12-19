@@ -1,0 +1,35 @@
+# Extras: dashboard de Termux Home
+
+Estos archivos son opcionales para la app Termux parcheada: el APK incluye los botones
+del drawer (`Inicio`, `Actualizar`, `Comandos`), el overlay nativo y la apertura directa del
+dashboard al iniciar, pero el menú del dashboard y el prompt viven en scripts del shell.
+
+## Instalación
+
+Copia los archivos a tu `$HOME` y dale permisos de ejecución a los tres comandos:
+
+```bash
+mkdir -p "$HOME/bin" "$HOME/.config/termux-home"
+cp extras/termux-home/bin/termux-home.sh "$HOME/bin/"
+cp extras/termux-home/bin/termux-dashboard "$HOME/bin/"
+cp extras/termux-home/bin/termux-update "$HOME/bin/"
+cp extras/termux-home/.config/termux-home/config.sh "$HOME/.config/termux-home/"
+chmod +x "$HOME/bin/termux-home.sh" "$HOME/bin/termux-dashboard" "$HOME/bin/termux-update"
+```
+
+Añade el fragmento de `bashrc.snippet` a tu `~/.bashrc` (sin duplicar el `export PATH` si ya lo tienes).
+El dashboard usa `sqlite3` para listar sesiones recientes de OpenCode (`session_v2` en
+`~/.local/share/opencode/opencode.db`), `termux-battery-status`/`termux-wifi-connectioninfo`
+para el estado y `opencode` para abrir sesiones; si falta `sqlite3` se muestra la sección de
+sesiones vacía.
+
+## Comportamiento
+
+- `termux-dashboard`: abre el dashboard manualmente.
+- `termux-update`: ejecuta `pkg update && pkg upgrade -y` registrando el log en
+  `~/.local/state/termux-home/termux-update.log` y la fecha en `last-update`.
+- `termux-home.sh`: define el prompt de dos líneas, el dashboard (`Enter` terminal, `o` OpenCode,
+  `u` actualizar, `e` espacio, `l` logs, `r` refrescar, `1-9` sesiones recientes) y carga la
+  configuración de `~/.config/termux-home/config.sh` (`TERMUX_HOME_MAX_SESSIONS`).
+- El APK abre el dashboard directamente en el primer arranque cuando **Inicio nativo al abrir**
+  está desactivado. Si está activado, muestra el overlay nativo de inicio.

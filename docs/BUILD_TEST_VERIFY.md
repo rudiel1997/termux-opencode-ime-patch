@@ -8,9 +8,9 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `5e33767`:
+Resultado esperado en la referencia `e02738d`:
 
-- `:terminal-view`: **10 tests** (`ImePromptTextTest`), 0 fallos.
+- `:terminal-view`: **14 tests** (`ImePromptTextTest`), 0 fallos.
 - `:terminal-emulator`: **147 tests**, 0 fallos.
 
 `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64 que descarga Gradle; esa tarea se valida en CI Linux. Para comprobar solo la compilación Java de la app en Termux puede usarse el `aapt2` de Termux:
@@ -25,16 +25,16 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
 
 El workflow `patches/0002-ci-ime-build.patch`:
 
-- `debug_build.yml`: builds `assembleDebug` para `apt-android-7` y `apt-android-5`; en la rama `ime-opencode-suggestions` sube el APK `arm64-v8a` de `apt-android-7` a un draft release `ime-opencode-1020-test`.
+- `debug_build.yml`: builds `assembleDebug` para `apt-android-7` y `apt-android-5`; en la rama `ime-opencode-suggestions` sube el APK `arm64-v8a` de `apt-android-7` a un draft release `ime-opencode-1002-test`.
 - `run_tests.yml`: ejecuta tests en la rama.
 - Los pasos `upload-artifact` originales se desactivan con `if: false` para evitar duplicados; puedes reactivarlos si prefieres artifacts en lugar de draft release.
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia (`5e33767`):
+Runs de referencia (`e02738d`):
 
-- Build push: `50132888757` — success.
-- Unit tests push: `50132888578` — success.
+- Build push: `50470871612` — success.
+- Unit tests push: `50470871559` — success.
 
 Comandos útiles:
 
@@ -42,7 +42,7 @@ Comandos útiles:
 gh run list --repo TU_USUARIO/TU_FORK --branch ime-opencode-suggestions --limit 10 \
   --json databaseId,workflowName,event,status,conclusion,headSha,url
 
-gh release download ime-opencode-1020-test -R TU_USUARIO/TU_FORK -p '*arm64-v8a.apk' -D /ruta/temporal
+gh release download ime-opencode-1002-test -R TU_USUARIO/TU_FORK -p '*arm64-v8a.apk' -D /ruta/temporal
 ```
 
 ## 3. Build manual del APK
@@ -51,22 +51,22 @@ El workflow exporta estas variables antes de `./gradlew assembleDebug`:
 
 ```bash
 SHA=$(git rev-parse --short=7 HEAD)
-export TERMUX_APP_VERSION_NAME="0.118.0+$SHA"
-export TERMUX_APK_VERSION_TAG="v0.118.0+$SHA-apt-android-7-github-debug"
+export TERMUX_APP_VERSION_NAME="0.118.3+$SHA"
+export TERMUX_APK_VERSION_TAG="v0.118.3+$SHA-apt-android-7-github-debug"
 export TERMUX_PACKAGE_VARIANT=apt-android-7
 ./gradlew assembleDebug
 ```
 
-El APK queda en `app/build/outputs/apk/debug/termux-app_v0.118.0+<sha>-apt-android-7-github-debug_arm64-v8a.apk`.
+El APK queda en `app/build/outputs/apk/debug/termux-app_v0.118.3+<sha>-apt-android-7-github-debug_arm64-v8a.apk`.
 
 ## 4. Verificación del APK
 
 Usa el script incluido:
 
 ```bash
-scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk
+bash scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk
 # opcional: pasar versionCode esperado como 2º argumento
-scripts/verify-apk.sh /ruta/al/apk 1020
+bash scripts/verify-apk.sh /ruta/al/apk 1002
 ```
 
 Equivalente manual (en Termux funciona el paquete `aapt`/`apksigner` de Termux; los binarios Android SDK x86_64 no corren en arm64):
@@ -83,18 +83,19 @@ Comprobaciones mínimas:
 | Campo | Valor de referencia |
 |---|---|
 | package | `com.termux` |
-| versionCode | `1020` (o igual/mayor que el instalado; Termux Launcher usa 1020) |
-| versionName | `0.118.0+<sha>` (referencia `0.118.0+5e33767`) |
+| versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
+| versionName | `0.118.3+<sha>` (referencia `0.118.3+e02738d`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
-| Código IME | `isPromptPlaceholderLine` y `mHiddenPromptUi` en alguna `classes*.dex` |
+| Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi` y `findPastedTokens` en alguna `classes*.dex` |
+| Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
 | Código Kitty | `KittyGraphicsProtocol` y `KittyLayerPainter` en alguna `classes*.dex` |
-| SHA-256 de referencia | `e24634f062823436935895849bc8a89259b7116bbd61b0d2901ca1c49fb1cc7f` |
+| SHA-256 de referencia | `404c2869ca7cd24f1f5eefdec35e2ed5c88608ee8cc95980cdff6d1ff28a031f` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1020-arm64.apk` (o nombre equivalente).
-2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.**
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` (o nombre equivalente).
+2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
 
@@ -102,7 +103,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1020-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -110,6 +111,15 @@ sha256sum /sdcard/Download/termux-ime-opencode-1020-arm64.apk
 Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible, foco en Termux. Las pruebas son seguras: no envían prompts reales, no ejecutan comandos peligrosos, no salen de OpenCode y no modifican configuración de OpenCode.
 
 > En el POCO de referencia (1280×2772, densidad 520, grid 60×30) se usaron taps ADB. En otro dispositivo, localiza las teclas por coordenadas de tu pantalla o usa el teclado real; no hace falta copiar coordenadas.
+
+### 6.0 Arranque directo al dashboard e inicio nativo
+
+1. Con `show_native_home=false` (preferencia `termux_home_options`), cierra Termux por completo y ábrelo: debe aparecer directamente el dashboard de shell (`TERMUX · ...`, sesiones recientes), **sin** MOTD/prompt nativo de Termux.
+2. Comprueba que la sesión inicial se llama `Dashboard` y que al pulsar Enter/`q` en el dashboard queda un prompt de shell normal.
+3. Activa **Inicio nativo al abrir** desde `Comandos` o desde el overlay: debe mostrarse el overlay nativo `Termux · Inicio` de inmediato; al desactivarlo debe ocultarse y guardar `show_native_home=false`.
+4. Con el ajuste activado, cierra y reabre Termux: debe mostrarse el overlay nativo; con `Continuar terminal` debe verse la terminal normal.
+5. Botones del drawer `Inicio`, `Actualizar` y `Comandos`: deben abrir dashboard, sesión de actualización (con confirmación si OpenCode está en primer plano) y paleta de comandos respectivamente.
+6. Si instalaste `extras/termux-home/`, prueba `termux-dashboard`, `termux-update --check` y `[e] Espacio`/`[l] Logs`/`[r] Refrescar`/`[1-9]` sesiones recientes.
 
 ### 6.1 Placeholder de sesión nueva
 
@@ -142,28 +152,39 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 - Historial: con borrador inocuo, ↑ debe cargar la última entrada y ↓ recuperar el borrador; borrar todo y ↑ de nuevo debe recargar la última (no saltar a la anterior).
 - No confirmes nada con Enter si no quieres enviar prompts reales; si pruebas Enter, usa un texto inocuo y ten en cuenta que puede guardarse en el historial.
 
-### 6.4 Renderizado de fotos / Kitty
+### 6.4 Pegado compacto y borrado del token
+
+1. Copia un texto de 3+ líneas o >150 caracteres y pégalo en el prompt vacío (portapapeles de Termux o Gboard): debe aparecer `[Pasted ~N lines] ` (en OpenCode 2.x con `prompt.paste=compact`) y el cursor debe quedar **después** del espacio final, no al inicio del token.
+2. Escribe inmediatamente al lado (`hola`) sin tocar la pantalla: deben aparecer sugerencias normales de Gboard y el texto debe insertarse después del token, no dentro/en medio.
+3. Pulsa Backspace: debe borrar primero el espacio final y luego el token completo en un solo Backspace; el prompt debe quedar vacío/placeholder sin caracteres residuales. Prueba también mantener Backspace o borrar varias veces seguidas.
+4. Repite el pegado en distintas posiciones del prompt: al inicio, en medio de una palabra/frase, antes/después de texto existente, con el prompt ocupando dos o más filas y cerca del borde derecho (donde OpenCode corta `[Pasted` / `~N lines]` por el wrap).
+5. Con un token ya presente, pega el **mismo** texto justo al lado (cursor al final del token o después de su espacio): OpenCode expande el token al texto completo; verifica que el espejo/IME sigue pudiendo escribir y borrar normalmente.
+6. Toca el token `[Pasted ~N lines]`: OpenCode lo expande al texto completo; comprueba que luego escribir/borrar en ese texto sigue funcionando.
+7. Prueba pegar desde el menú contextual de Termux y desde el portapapeles de Gboard (si Gboard envía `commitText`/`replaceText`): ambos deben pasar por bracketed paste y comportarse igual.
+8. Prueba pegar texto corto de 1-2 líneas (no compacto) y con CRLF: debe insertar saltos sin enviar el prompt ni corromper el espejo.
+
+### 6.5 Renderizado de fotos / Kitty
 
 - En una sesión con varias imágenes adjuntas o tool results con imágenes, comprobar que los thumbnails inline se dibujan correctamente y que hacer scroll con muchas fotos no bloquea la UI como ocurría con Sixel.
 - Abrir una imagen en el visor a pantalla completa (si la UI lo permite): debe renderizarse a resolución completa con Kitty (o Sixel/Kitty según el terminal).
 - Capturar pantalla antes/después de una sesión con muchas imágenes para comparar; `dumpsys gfxinfo com.termux` opcionalmente para ver jank/CPU.
 - Comprobar que los módulos del renderer nuevo no afectan al teclado: Gboard, pegar y teclas extra deben seguir funcionando.
 
-### 6.5 Menús, picker y sesiones
+### 6.6 Menús, picker y sesiones
 
 - Escribir `/models`, abrir con Enter, mover con ↓/↑, cancelar con Escape sin seleccionar modelo; el prompt debe quedar vacío y sin texto fantasma.
 - Escribir `@` y cancelar con Backspace/Escape; verificar que las flechas no se roban cuando hay lista abierta.
 - Escribir un borrador, cambiar de pestaña/sesión con `Alt+↓`/`Alt+↑` o `Ctrl+Tab`, y volver: no debe aparecer texto viejo en la sesión nueva ni perderse el borrador donde corresponda.
 - Probar `Ctrl+C` solo con un borrador desechable (OpenCode puede guardar borrador en `prompt-history.jsonl`); el espejo debe quedar vacío y la pantalla limpia.
 
-### 6.6 Teclado, foco y ciclo de vida
+### 6.7 Teclado, foco y ciclo de vida
 
 - Ocultar y mostrar Gboard con la tecla de teclado extra: el foco y el prompt deben mantenerse.
 - Salir a Home y volver a Termux con un borrador inocuo: el espejo no debe duplicar ni borrar texto.
 - Salir de OpenCode a shell normal (solo cuando ya no necesites la sesión del agente): verificar que el teclado vuelve a `TYPE_NULL` (sin sugerencias ni barra de Gboard) y que shell normal funciona (Enter, Ctrl+C, flechas, pegado).
 - Pegar texto multilínea (LF y CRLF) desde el portapapeles: debe insertar saltos sin enviar el prompt.
 
-### 6.7 Logs/privacidad
+### 6.8 Logs/privacidad
 
 - Con la preferencia *Debugging → Terminal View Key Logging* apagada (default) y `log_level` Normal, `adb logcat` no debe mostrar líneas `IME:` ni `TerminalView`.
 - No hace falta activar logs para usar la app; solo para diagnosticar un fallo futuro.

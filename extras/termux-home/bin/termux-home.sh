@@ -1,0 +1,407 @@
+# shellcheck shell=bash
+# Biblioteca de inicio de Termux: dashboard, prompt y utilidades.
+# Se carga desde ~/.bashrc en shells interactivos.
+
+TERMUX_HOME_CONFIG="${TERMUX_HOME_CONFIG:-$HOME/.config/termux-home/config.sh}"
+TERMUX_HOME_MAX_SESSIONS=5
+
+if [ -r "$TERMUX_HOME_CONFIG" ]; then
+    # shellcheck disable=SC1090
+    . "$TERMUX_HOME_CONFIG"
+fi
+[ -n "${TERMUX_HOME_MAX_SESSIONS:-}" ] || TERMUX_HOME_MAX_SESSIONS=5
+# Compatibilidad con configuraciones antiguas
+[ -n "${TERMUX_HOME_MAX_PROJECTS:-}" ] && TERMUX_HOME_MAX_SESSIONS="$TERMUX_HOME_MAX_PROJECTS"
+
+_TH_USE_COLOR=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    _TH_USE_COLOR=1
+fi
+_th_color() {
+    if [ "$_TH_USE_COLOR" = "1" ]; then
+        printf '%b' "$1"
+    else
+        printf '%s' ""
+    fi
+}
+
+_th_reset=$(_th_color '\033[0m')
+_th_bold=$(_th_color '\033[1m')
+_th_dim=$(_th_color '\033[38;5;245m')
+_th_cyan=$(_th_color '\033[38;5;45m')
+_th_green=$(_th_color '\033[38;5;78m')
+_th_yellow=$(_th_color '\033[38;5;220m')
+_th_red=$(_th_color '\033[38;5;203m')
+_th_blue=$(_th_color '\033[38;5;75m')
+_th_orange=$(_th_color '\033[38;5;208m')
+_th_magenta=$(_th_color '\033[38;5;213m')
+_th_white=$(_th_color '\033[1;38;5;231m')
+_th_lightblue=$(_th_color '\033[38;5;117m')
+_th_bg_key=$(_th_color '\033[48;5;25m\033[38;5;231m')
+_th_bg_badge=$(_th_color '\033[48;5;24m\033[38;5;231m')
+
+_th_human_size() {
+    local bytes="${1:-0}"
+    awk -v b="$bytes" 'BEGIN {
+        split("B KB MB GB TB", u, " ");
+        i = 1;
+        while (b >= 1024 && i < 5) { b /= 1024; i++ }
+        if (i == 1) printf "%.0f %s", b, u[i];
+        else if (b >= 100) printf "%.0f %s", b, u[i];
+        else printf "%.1f %s", b, u[i];
+    }'
+}
+
+_TH_CACHE_DIR="$HOME/.cache/termux-home"
+_TH_STATUS_CACHE="$_TH_CACHE_DIR/status"
+
+_th_refresh_status_cache() {
+    mkdir -p "$_TH_CACHE_DIR" 2>/dev/null || return 0
+    local pid
+    (
+        local battery="" ip=""
+        if command -v termux-battery-status >/dev/null 2>&1; then
+            battery=$(timeout 2 termux-battery-status 2>/dev/null | sed -n 's/.*"percentage": *\([0-9][0-9]*\).*/\1/p' | head -n1)
+        fi
+        if command -v termux-wifi-connectioninfo >/dev/null 2>&1; then
+            ip=$(timeout 2 termux-wifi-connectioninfo 2>/dev/null | sed -n 's/.*"ip": *"\([0-9.]*\)".*/\1/p' | head -n1)
+        fi
+        printf 'battery=%s\nip=%s\nts=%s\n' "$battery" "$ip" "$(date +%s)" > "$_TH_STATUS_CACHE.tmp" 2>/dev/null
+        mv -f "$_TH_STATUS_CACHE.tmp" "$_TH_STATUS_CACHE" 2>/dev/null
+    ) </dev/null >/dev/null 2>&1 &
+    pid=$!
+    disown "$pid" 2>/dev/null || true
+}
+
+_th_status_cache_get() {
+    local key="$1" now ts
+    now=$(date +%s)
+    if [ ! -r "$_TH_STATUS_CACHE" ]; then
+        _th_refresh_status_cache
+        return 0
+    fi
+    ts=$(sed -n 's/^ts=//p' "$_TH_STATUS_CACHE" | head -n1)
+    if [ -z "$ts" ] || [ $((now - ts)) -gt 120 ]; then
+        _th_refresh_status_cache
+    fi
+    sed -n "s/^${key}=//p" "$_TH_STATUS_CACHE" | head -n1
+}
+
+_th_battery() {
+    local cap
+    cap=$(_th_status_cache_get battery)
+    [ -n "$cap" ] && printf '%s%%' "$cap"
+}
+
+_th_ip() {
+    _th_status_cache_get ip
+}
+
+_th_update_summary() {
+    local stamp="$HOME/.local/state/termux-home/last-update"
+    if [ -r "$stamp" ]; then
+        local raw pretty
+        raw=$(cat "$stamp" 2>/dev/null)
+        pretty=$(date -d "$raw" '+%d/%m %H:%M' 2>/dev/null || printf '%s' "$raw")
+        printf '%s' "$pretty"
+    else
+        printf 'nunca'
+    fi
+}
+
+_th_short_path() {
+    local path="$1"
+    case "$path" in
+        "$HOME") printf '~' ;;
+        "$HOME"/*) printf '~%s' "${path#"$HOME"}" ;;
+        *) printf '%s' "$path" ;;
+    esac
+}
+
+_th_find_sessions() {
+    _TH_SESSION_IDS=()
+    _TH_SESSION_TITLES=()
+    _TH_SESSION_DIRS=()
+    _TH_SESSION_WHENS=()
+    local db="$HOME/.local/share/opencode/opencode.db"
+    [ -r "$db" ] || return 0
+    command -v sqlite3 >/dev/null 2>&1 || return 0
+    local max="${TERMUX_HOME_MAX_SESSIONS:-5}"
+    local sid title dir when
+    while IFS=$'\t' read -r sid title dir when; do
+        [ -n "$sid" ] || continue
+        _TH_SESSION_IDS+=("$sid")
+        _TH_SESSION_TITLES+=("$title")
+        _TH_SESSION_DIRS+=("$dir")
+        _TH_SESSION_WHENS+=("$when")
+    done < <(timeout 1 sqlite3 -readonly -separator $'\t' "$db" \
+        "SELECT id,
+                COALESCE(NULLIF(replace(replace(replace(title, char(9), ' '), char(10), ' '), char(13), ' '), ''), '(sin título)'),
+                COALESCE(NULLIF(directory, ''), '$HOME'),
+                strftime('%d/%m %H:%M', time_updated / 1000, 'unixepoch', 'localtime')
+         FROM session_v2
+         WHERE parent_id IS NULL
+         ORDER BY time_updated DESC
+         LIMIT $max;" 2>/dev/null)
+}
+
+_th_truncate() {
+    local text="$1" max="$2"
+    if [ "${#text}" -le "$max" ]; then
+        printf '%s' "$text"
+    else
+        printf '%s…' "${text:0:$((max - 1))}"
+    fi
+}
+
+termux_dashboard_render() {
+    _th_find_sessions
+    local model android battery avail ip opencode_state db_size last_update
+    model=$(getprop ro.product.model 2>/dev/null | tr -d '\r')
+    android=$(getprop ro.build.version.release 2>/dev/null | tr -d '\r')
+    battery=$(_th_battery)
+    avail=$(df -h "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+    ip=$(_th_ip)
+    if pgrep -f 'opencode/index.js' >/dev/null 2>&1; then
+        opencode_state="activo"
+        opencode_color="$_th_green"
+        opencode_dot="●"
+    else
+        opencode_state="inactivo"
+        opencode_color="$_th_dim"
+        opencode_dot="○"
+    fi
+    db_size=""
+    if [ -f "$HOME/.local/share/opencode/opencode.db" ]; then
+        db_size=$(_th_human_size "$(stat -c '%s' "$HOME/.local/share/opencode/opencode.db" 2>/dev/null || echo 0)")
+    fi
+    last_update=$(_th_update_summary)
+
+    local bat_color="$_th_dim" bat_num=""
+    bat_num="${battery%\%}"
+    if [ -n "$bat_num" ] && [[ "$bat_num" =~ ^[0-9]+$ ]]; then
+        if [ "$bat_num" -le 15 ]; then bat_color="$_th_red"
+        elif [ "$bat_num" -lt 40 ]; then bat_color="$_th_yellow"
+        else bat_color="$_th_green"
+        fi
+    fi
+    local update_color="$_th_yellow"
+    [[ "$last_update" != nunca* ]] && update_color="$_th_green"
+
+    printf '\n%s╭──────────────────────────────────────────────────╮%s\n' "$_th_cyan" "$_th_reset"
+    printf '%s│%s %s◆ TERMUX%s  %s%s · Android %s%s\n' \
+        "$_th_cyan" "$_th_reset" "$_th_white" "$_th_reset" \
+        "$_th_lightblue" "${model:-?}" "${android:-?}" "$_th_reset"
+    printf '%s╰──────────────────────────────────────────────────╯%s\n' "$_th_cyan" "$_th_reset"
+
+    printf '  %sBatería%s %s%s%s   %sLibre%s %s%s%s   %sIP%s %s%s%s\n' \
+        "$_th_dim" "$_th_reset" "$bat_color" "${battery:-n/d}" "$_th_reset" \
+        "$_th_dim" "$_th_reset" "$_th_green" "${avail:-?}" "$_th_reset" \
+        "$_th_dim" "$_th_reset" "$_th_cyan" "${ip:-n/d}" "$_th_reset"
+    printf '  %sOpenCode%s %s%s %s%s  %sPaquetes%s %s%s%s\n' \
+        "$_th_dim" "$_th_reset" "$opencode_color" "$opencode_dot $opencode_state" "$_th_reset" \
+        "${db_size:+· $db_size}" \
+        "$_th_dim" "$_th_reset" "$update_color" "$last_update" "$_th_reset"
+
+    if [ "${#_TH_SESSION_IDS[@]}" -gt 0 ]; then
+        printf '\n  %s▌%s %sSESIONES RECIENTES DE OPENCODE%s\n' "$_th_orange" "$_th_reset" "$_th_white" "$_th_reset"
+        local i=0 sid title dir when short_dir title_show
+        for sid in "${_TH_SESSION_IDS[@]}"; do
+            title="${_TH_SESSION_TITLES[$i]}"
+            dir="${_TH_SESSION_DIRS[$i]}"
+            when="${_TH_SESSION_WHENS[$i]}"
+            short_dir=$(_th_short_path "$dir")
+            title_show=$(_th_truncate "$title" 46)
+            short_dir=$(_th_truncate "$short_dir" 34)
+            printf '  %s %d %s %s%s%s\n' "$_th_bg_badge" "$((i + 1))" "$_th_reset" "$_th_white" "$title_show" "$_th_reset"
+            printf '      %s%s%s  %s%s%s\n' "$_th_dim" "$when" "$_th_reset" "$_th_cyan" "$short_dir" "$_th_reset"
+            i=$((i + 1))
+        done
+    else
+        printf '\n  %s▌%s %sSESIONES RECIENTES%s  %s(sin sesiones)%s\n' \
+            "$_th_orange" "$_th_reset" "$_th_white" "$_th_reset" "$_th_dim" "$_th_reset"
+    fi
+
+    printf '\n'
+    if [ -t 1 ]; then
+        local count="${#_TH_SESSION_IDS[@]}"
+        printf '  %sEnter%s Terminal   %so%s OpenCode   %su%s %sActualizar%s\n' \
+            "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_green" "$_th_reset"
+        printf '  %s1-%d%s Sesión   %se%s Espacio   %sl%s Logs\n' \
+            "$_th_bg_key" "$count" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset"
+        printf '  %sr%s Refrescar   %sq%s Salir\n' \
+            "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset"
+    fi
+}
+
+termux_dashboard_menu() {
+    local key sid dir title status
+    while true; do
+        termux_dashboard_render
+        printf '%s  ❯ %s' "$_th_cyan$_th_bold" "$_th_reset"
+        while true; do
+            IFS= read -rsn1 key
+            local read_rc=$?
+            if [ "$read_rc" -eq 0 ]; then
+                break
+            fi
+            if [ "$read_rc" -gt 128 ] && [ "$read_rc" -ne 130 ] && [ -t 0 ]; then
+                # Interrupted by terminal resize / background job: repaint and keep waiting.
+                printf '\n'
+                continue 2
+            fi
+            printf '\n'
+            return 0
+        done
+        case "$key" in
+            ''|$'\n'|$'\r'|q|Q)
+                printf '\n'
+                return 0
+                ;;
+            u|U)
+                printf '\n'
+                termux-update
+                return $?
+                ;;
+            o|O)
+                printf '\n'
+                command opencode
+                return $?
+                ;;
+            e|E)
+                printf '\n'
+                termux-espacio
+                printf '\n%sPulsa Enter para volver al dashboard...%s' "$_th_dim" "$_th_reset"
+                IFS= read -r _
+                ;;
+            l|L)
+                printf '\n'
+                termux-logs
+                printf '\n%sPulsa Enter para volver al dashboard...%s' "$_th_dim" "$_th_reset"
+                IFS= read -r _
+                ;;
+            r|R)
+                printf '\n'
+                _th_refresh_status_cache
+                sleep 1
+                ;;
+
+            [1-9])
+                local idx=$((key - 1))
+                sid="${_TH_SESSION_IDS[$idx]:-}"
+                if [ -n "$sid" ]; then
+                    title="${_TH_SESSION_TITLES[$idx]:-}"
+                    dir="${_TH_SESSION_DIRS[$idx]:-$HOME}"
+                    printf '\n%sAbriendo sesión:%s %s%s%s\n' "$_th_green" "$_th_reset" "$_th_white" "$title" "$_th_reset"
+                    [ -d "$dir" ] && cd "$dir" || cd "$HOME"
+                    command opencode --session "$sid" "$dir"
+                    return $?
+                else
+                    printf '\n%sNo hay sesión en esa posición.%s\n\n' "$_th_yellow" "$_th_reset"
+                fi
+                ;;
+            *)
+                printf '\n%sTecla no reconocida. Enter para continuar...%s' "$_th_yellow" "$_th_reset"
+                IFS= read -rsn1 _
+                printf '\n'
+                ;;
+        esac
+    done
+}
+
+termux-dashboard() {
+    termux_dashboard_menu "$@"
+}
+
+termux-update() {
+    "$HOME/bin/termux-update" "$@"
+}
+
+_th_du_section() {
+    local title="$1" root="$2" kb path
+    printf '\n  %s▌%s %s%s%s\n' "$_th_orange" "$_th_reset" "$_th_white" "$title" "$_th_reset"
+    local -a dirs=()
+    local d
+    while IFS= read -r -d '' d; do
+        dirs+=("$d")
+    done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null)
+    if [ "${#dirs[@]}" -eq 0 ]; then
+        printf '    %s(sin subcarpetas)%s\n' "$_th_dim" "$_th_reset"
+        return 0
+    fi
+    du -sk "${dirs[@]}" 2>/dev/null | sort -rn | while IFS=$'\t' read -r kb path; do
+        [ -n "$kb" ] || continue
+        printf '    %s%9s%s  %s%s%s\n' "$_th_green" "$(_th_human_size "$((kb * 1024))")" "$_th_reset" \
+            "$_th_lightblue" "${path/#$HOME/~}" "$_th_reset"
+    done
+}
+
+termux-espacio() {
+    printf '%sCalculando uso de disco en Termux...%s %s(puede tardar)%s\n' \
+        "$_th_cyan" "$_th_reset" "$_th_dim" "$_th_reset"
+    _th_du_section "Home" "$HOME"
+    _th_du_section "Prefijo Termux" "$PREFIX"
+    printf '\n  %sTotal:%s\n' "$_th_bold" "$_th_reset"
+    du -sh "$HOME" "$PREFIX" 2>/dev/null | while IFS=$'\t' read -r size path; do
+        printf '    %s%9s%s  %s%s%s\n' "$_th_green" "$size" "$_th_reset" "$_th_lightblue" "${path/#$HOME/~}" "$_th_reset"
+    done
+}
+
+termux-logs() {
+    local f
+    local upd="$HOME/.local/state/termux-home/termux-update.log"
+    if [ -r "$upd" ]; then
+        printf '%s--- termux-update.log (últimas 20 líneas) ---%s\n' "$_th_cyan" "$_th_reset"
+        tail -n 20 "$upd"
+    fi
+    local oc_log
+    oc_log=$(ls -t "$HOME/.local/share/opencode/log"/*.log 2>/dev/null | head -n1)
+    if [ -n "$oc_log" ] && [ -r "$oc_log" ]; then
+        printf '%s--- %s (últimas 15 líneas) ---%s\n' "$_th_cyan" "$(basename "$oc_log")" "$_th_reset"
+        tail -n 15 "$oc_log"
+    fi
+    if [ -r "$PREFIX/var/log/apt/term.log" ]; then
+        printf '%s--- apt/term.log (últimas 15 líneas) ---%s\n' "$_th_cyan" "$_th_reset"
+        tail -n 15 "$PREFIX/var/log/apt/term.log"
+    fi
+}
+
+_termux_git_prompt() {
+    local dir="$PWD" branch="" changes gitdir="$PWD/.git" head=""
+    if [ -f "$gitdir/HEAD" ]; then
+        IFS= read -r head < "$gitdir/HEAD" 2>/dev/null || true
+        case "$head" in
+            "ref: refs/heads/"*) branch="${head#ref: refs/heads/}" ;;
+            "ref: "*) branch="${head##*/}" ;;
+            *) branch="${head:0:7}" ;;
+        esac
+        if command -v timeout >/dev/null 2>&1; then
+            changes=$(timeout 0.25 git --no-optional-locks -C "$dir" status --porcelain=v1 --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
+        else
+            changes=$(git --no-optional-locks -C "$dir" status --porcelain=v1 --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
+        fi
+        printf ' %s(%s%s%s%s)' "$_th_dim" "$_th_green" "${branch:-?}" "$([ "${changes:-0}" -gt 0 ] && printf ' %s●%s%s' "$_th_orange" "$changes" "$_th_green")" "$_th_dim"
+    fi
+}
+
+_termux_prompt_command() {
+    local status=$?
+    local now
+    printf -v now '%(%H:%M)T' -1
+    local dir
+    dir=$(_th_short_path "$PWD")
+    local gitpart
+    gitpart=$(_termux_git_prompt)
+    local status_part=""
+    if [ "$status" -ne 0 ]; then
+        status_part="${_th_red} [exit $status]${_th_reset}"
+    fi
+    PS1="\n${_th_cyan}${dir}${gitpart}${_th_reset} ${_th_dim}${now}${_th_reset}${status_part}\n${_th_green}${_th_bold}❯${_th_reset} "
+}
+
+if [ -n "${BASH_VERSION:-}" ]; then
+    case ";${PROMPT_COMMAND:-};" in
+        *";_termux_prompt_command;"*) ;;
+        *) PROMPT_COMMAND="_termux_prompt_command${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
+    esac
+fi

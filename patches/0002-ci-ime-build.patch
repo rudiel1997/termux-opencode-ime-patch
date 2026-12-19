@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/debug_build.yml b/.github/workflows/debug_build.yml
-index 1e1cedc..ac9adfb 100644
+index 1e1cedcc..7227ca20 100644
 --- a/.github/workflows/debug_build.yml
 +++ b/.github/workflows/debug_build.yml
 @@ -5,10 +5,14 @@ on:
@@ -28,11 +28,11 @@ index 1e1cedc..ac9adfb 100644
 +          GH_REPO: ${{ github.repository }}
 +        run: |
 +          set -euo pipefail
-+          TAG="ime-opencode-1020-test"
++          TAG="ime-opencode-1002-test"
 +          APK="${APK_DIR_PATH}/${APK_BASENAME_PREFIX}_arm64-v8a.apk"
 +          ls -lh "$APK"
 +          if ! gh release view "$TAG" >/dev/null 2>&1; then
-+            gh release create "$TAG" --draft --title "Test build 1020 (IME suggestions + Kitty graphics for opencode)" --notes "Draft test build from ime-opencode-suggestions branch; delete after testing."
++            gh release create "$TAG" --draft --title "Test build 1002 (IME suggestions + Kitty graphics for opencode)" --notes "Draft test build from ime-opencode-suggestions branch; delete after testing."
 +          fi
 +          gh release upload "$TAG" "$APK" --clobber
 +          echo "Uploaded resource: $APK to $TAG"
@@ -84,7 +84,7 @@ index 1e1cedc..ac9adfb 100644
            name: ${{ env.APK_BASENAME_PREFIX }}_sha256sums
            path: |
 diff --git a/.github/workflows/run_tests.yml b/.github/workflows/run_tests.yml
-index 69de025..c5b8514 100644
+index 69de0254..c5b85146 100644
 --- a/.github/workflows/run_tests.yml
 +++ b/.github/workflows/run_tests.yml
 @@ -5,6 +5,7 @@ on:

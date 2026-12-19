@@ -1,34 +1,40 @@
-# Arquitectura de la implementación IME/Gboard para OpenCode en Termux
+# Arquitectura de la implementación IME/Gboard + dashboard para OpenCode en Termux
 
-La idea central es engañar de forma controlada al IME: mientras OpenCode está en primer plano, `TerminalView` se presenta como un editor de texto normal (`TYPE_CLASS_TEXT`) con un `Editable` espejo, pero cada cambio del espejo se traduce a bytes/teclas del PTY y cada frame de OpenCode se usa para corregir el espejo y el cursor.
+La idea central es engañar de forma controlada al IME: mientras OpenCode está en primer plano, `TerminalView` se presenta como un editor de texto normal (`TYPE_CLASS_TEXT`) con un `Editable` espejo, pero cada cambio del espejo se traduce a bytes/teclas del PTY y cada frame de OpenCode se usa para corregir el espejo y el cursor. Encima de esa base, la app incorpora el dashboard Termux Home (overlay nativo opcional, acciones rápidas y apertura directa al iniciar).
 
 ## Archivos que toca el parche
 
-`patches/0001-termux-kitty-ime.patch` (contra `termux-app 29e2f153`) es la implementación completa. Se compone de dos capas:
+`patches/0001-termux-kitty-ime.patch` (contra `termux/termux-app` `29e2f153`) es la implementación completa (128 archivos, +29168/−5924). Se compone de estas capas:
 
 1. **Renderer y protocolos de imagen** (port de Termux Launcher v1.3.0, commit `6779459`): reemplaza `terminal-emulator/src/main` y `terminal-view/src/main` completos (Kitty graphics, Sixel/iTerm, `KittyGraphicsProtocol`, `KittyImageStore`, `KittyPlacement`, `KittyUnicodePlaceholder`, `KittyLayerPainter`, `TerminalRenderer` cacheado, `RowRenderCache`, `TerminalRowNodes`, recursos de `terminal-view`, tests adaptados). Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
 2. **IME/Gboard sobre esa base**:
-   - `TerminalView.java`: bloque IME re-aplicado sobre el `TerminalView` de Termux Launcher (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial y portapapeles), más wrappers de compatibilidad (`setTypeface(Typeface)`, `requestAutoFillUsername/Password`).
-   - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras y 10 tests JVM.
+   - `TerminalView.java`: bloque IME re-aplicado sobre el `TerminalView` de Termux Launcher (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), más wrappers de compatibilidad (`setTypeface(Typeface)`, `requestAutoFillUsername/Password`).
+   - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 14 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
    - `TerminalBuffer.java`: `getScreenRowText(int)` añadido al buffer del renderer nuevo.
-   - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador y activación de `TerminalView.setUseTextInputType()`.
-   - `TermuxTerminalViewClient.java` / `TermuxTerminalSessionActivityClient.java`: pegado a través de `TerminalView.pasteText()`; `onPasteRequest()` redirige al `doPaste()` del renderer nuevo.
+   - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador, overlay nativo de inicio, dashboard/acciones rápidas, paleta de comandos, toggle `show_native_home` y apertura directa del dashboard en el arranque en frío.
+   - `TermuxTerminalViewClient.java` / `TermuxTerminalSessionActivityClient.java`: pegado a través de `TerminalView.pasteText()`, `addToolSession()` para abrir dashboard/update en una sesión nueva y `onPasteRequest()` redirigido al `doPaste()` del renderer nuevo.
+   - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
+   - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
    - `TermuxTerminalSessionClientBase.java`: se eliminan `@Override hasLogLevelDebug()/hasLogLevelVerbose()` porque la interfaz del módulo Launcher ya no los declara.
-   - `app/build.gradle`: `versionCode 1020`.
+   - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
    - `terminal-emulator/src/test`: adaptaciones mínimas para el módulo Launcher (`boldWithBright=false`, payload OSC52 de 35000, expectativa `\033[32~` para SYSRQ).
 
-`patches/0002-ci-ime-build.patch` solo añade la rama al CI y el draft release `ime-opencode-1020-test`.
+`patches/0002-ci-ime-build.patch` solo añade la rama al CI y el draft release `ime-opencode-1002-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
 
 ## Flujo general
 
 ```text
+Arranque de Termux
+        │
+        ├── show_native_home=false ──► sesión inicial: dashboard shell directo (sin MOTD)
+        └── show_native_home=true  ──► overlay nativo "Termux · Inicio"
+        │
 OpenCode dibuja su prompt en la pantalla del terminal
         │
         ├── TerminalBuffer.getScreenRowText() lee filas renderizadas
-        │
         ▼
 TerminalView (resync cada ~120/240 ms y tras acciones locales + settle 350 ms)
-        │ compara pantalla con espejo IME
+        │ compara pantalla con espejo IME usando el cursor real del emulador
         ├── prompt vacío / placeholder atenuado ──► espejo = "" + restartInput
         ├── prompt visible real ──► adopta texto, espacios finales y caret
         └── multilínea visible ──► reconstruye si es seguro; si no, resync
@@ -37,14 +43,16 @@ TerminalView (resync cada ~120/240 ms y tras acciones locales + settle 350 ms)
 TerminalInputConnection (Editable espejo + selección/composición)
         │ Gboard: teclas, sugerencias, autocorrección, voz, portapapeles
         ├── commitText / setComposing / replace / delete / paste
-        │   normaliza CRLF/CR → LF y aplica diff por grafemas (syncRange)
+        │   normaliza CRLF/CR → LF, detecta pegado masivo, aplica diff por
+        │   grafemas (syncRange) y trata tokens [Pasted ~N lines] como átomos
         ▼
 mTermSession.write(...) / handleKeyCode(...) ──► PTY de OpenCode
 ```
 
 Y en sentido inverso, cuando el usuario toca la pantalla o mueve el cursor:
 
-- `TerminalView` intercepta el toque si cae dentro de la caja del prompt, calcula la fila visual y la columna con `ImePromptText.wrap()` y mueve el caret real de OpenCode con `Ctrl+A`/`Ctrl+E` + flechas (o flechas relativas en multilínea), actualizando el espejo y verificando el caret después.
+- `TerminalView` intercepta el toque dentro de la caja del prompt, mapea la fila visual y la columna con `ImePromptText.wrap()`, actualiza la selección del espejo para que Gboard recargue la palabra bajo el toque y **reenvía el clic nativo a OpenCode** (que posiciona su propio caret; no se emiten ráfagas sintéticas de flechas).
+- Si el toque cae sobre un token compacto `[Pasted ~N lines]`, OpenCode lo expande al texto completo; el espejo refleja la expansión y reinicia el IME.
 - Las flechas `↑/↓` y el historial se manejan solo cuando el prompt es dueño del foco y no hay autocompletado/menú abierto.
 
 ## 1. Detección de OpenCode en primer plano
@@ -52,10 +60,12 @@ Y en sentido inverso, cuando el usuario toca la pantalla o mueve el cursor:
 En `TermuxActivity`:
 
 - `isOpencodeForeground(shellPid)` lee `/proc/<shell>/stat` para obtener `tpgid` (grupo de proceso en primer plano) y `/proc/<tpgid>/cmdline`; devuelve verdadero si contiene `/lib/opencode/` o `/bin/opencode`.
+- Si `tpgid == shellPid` (por ejemplo un comando lanzado desde el dashboard durante un arranque en frío sin job control), `findOpencodeChildInPgrp()` escanea `/proc` buscando un hijo directo del shell en ese grupo de proceso cuyo `cmdline` sea OpenCode.
 - El chequeo corre cada 500 ms en un `ExecutorService` de un hilo; el resultado se aplica en el hilo principal solo si la sesión activa no cambió.
-- `applyOpencodeInputType(boolean)` solo actúa en transiciones: guarda `mIsOpencodeForeground`, llama `mTerminalView.setUseTextInputType(opencodeForeground)` y luego `InputMethodManager.restartInput(mTerminalView)`.
-- `onStart()` activa el chequeo; `onStop()` lo desactiva y quita callbacks; `onDestroy()` apaga el executor.
-- Cuando `mUseTextInputType` cambia, `TerminalView.setUseTextInputType()` limpia el espejo persistido (`mPersistedText`, `mPersistedCursor`, historial) para no arrastrar texto de una sesión o modo anterior.
+- `applyOpencodeInputType(boolean)` solo actúa en transiciones: guarda `mIsOpencodeForeground`, llama `mTerminalView.setUseTextInputType(opencodeForeground)`, pide foco (`requestFocus()`), reinicia el IME y refresca las teclas extra contextuales.
+- `onResume()` activa el chequeo (`mOpencodeCheckerActive = true`) y lo ejecuta; `onStop()` lo desactiva y quita callbacks; `onDestroy()` apaga el executor.
+- `refreshContextualExtraKeys()` solo recarga la vista de teclas extra si la matriz/estilo realmente cambió (`setOpencodeMode()` devuelve `true`), evitando parpadeos y recargas innecesarias.
+- Cuando `mUseTextInputType` cambia, `TerminalView.setUseTextInputType()` limpia el espejo persistido (`mPersistedText`, `mPersistedCursor`, payloads de tokens e historial) para no arrastrar texto de una sesión o modo anterior.
 - El cambio de tipo de entrada está en `TerminalView.onCreateInputConnection()`:
   - con `mUseTextInputType`: `TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_NORMAL`, `IME_ACTION_SEND`, selección inicial persistida;
   - sin él: se conserva el comportamiento normal de Termux (`TYPE_NULL` o variante de password según preferencias).
@@ -68,7 +78,8 @@ Estado importante:
 
 - `mActive`: la conexión solo actúa si sigue siendo la actual (`isCurrentConnection()` comprueba `mActive && mTextInputConnection == this`). Al crear una conexión nueva se desactiva la anterior y se cancelan sus runnables.
 - `mSyncedText` / `mCursorPos`: último texto y cursor que ya se enviaron al PTY.
-- `mPersistedText` / `mPersistedCursor` (en `TerminalView`): sobreviven a la recreación de la conexión (por ejemplo al volver de Home), para que el espejo reaparezca sin perder texto.
+- `mPersistedText` / `mPersistedCursor` (en `TerminalView`): sobreviven a la recreación de la conexión (por ejemplo al volver de Home o tras `requestImeRestart()`), para que el espejo reaparezca sin perder texto.
+- `mPersistedPastedTokenPayloads`: lista alineada con los tokens compactos del texto, con el contenido original (trimmeado) de cada token. Permite replicar la expansión de OpenCode cuando se pega el mismo texto junto a su token y al tocar un token; sobrevive a los reinicios de conexión.
 - `mLastPromptSignature`: firma barata de la caja del prompt para no repetir trabajo en cada redraw.
 - `mCachedLayoutText` / `mCachedLayoutColumns` / `mCachedLayout`: caché de `wrap()`.
 - `mExpectedCaret` / `mExpectedCaretText`: verificación pendiente tras movimientos optimizados con `Ctrl+A`/`Ctrl+E`.
@@ -78,42 +89,52 @@ Estado importante:
 `commitText`, `setComposingText`, `finishComposingText`, `replaceText`, `deleteSurroundingText`, `deleteSurroundingTextInCodePoints`:
 
 1. Normalizan `\r\n` y `\r` a `\n` (`normalizeImeText`).
-2. Dejan que `BaseInputConnection` modifique el `Editable`/spans de composición.
-3. Llaman `syncEditorToTerminal()`.
+2. `commitText()` y `replaceText()` detectan pegados masivos de Gboard (texto con 3+ líneas, >150 caracteres o multilínea) y los enrutan a `pasteIntoMirrorRange()` en lugar de insertarlos como edición normal, para que OpenCode reciba un bracketed paste real y aplique su modo compacto.
+3. Para ediciones normales dejan que `BaseInputConnection` modifique el `Editable`/spans de composición y llaman `syncEditorToTerminal()`.
+4. `deleteSurroundingTextInternal()` (usado por ambos métodos de borrado) expande el rango si intersecta un token compacto para borrarlo entero, soporta borrado por code points o unidades UTF-16 y conserva la lógica de región de composición.
 
 `syncEditorToTerminal()`:
 
-- Marca acción local (`markLocalImeAction()`), reinicia el estado de historial y compara `mSyncedText` con el texto actual.
+- Marca acción local (`markLocalImeAction()`), reinicia el estado de historial y reconcilia los payloads de tokens con el nuevo texto.
 - Calcula el rango cambiado con `ImePromptText.syncRange()`, que expande ambos extremos a clústeres de grafema completos (no parte emojis ZWJ, tonos de piel, banderas, combinantes, etc.).
-- Mueve el cursor del terminal al final del rango viejo con flechas (`\x1b[C` / `\x1b[D`, una por clúster), envía un DEL (`0x7F`) por cada clúster eliminado, escribe el texto añadido (`sendTextChunkToTerminal`, conserva `\n`/`\t` y descarta controles C0/C1 no seguros) y coloca el cursor en la nueva posición.
+- Calcula las operaciones de borrado con `ImePromptText.deletionUnitCount()`: cada token compacto `[Pasted ~N lines]` cuenta como **una sola** operación de borrado (extmark atómico de OpenCode), aunque su etiqueta tenga 17+ caracteres.
+- Mueve el cursor del terminal con `moveTerminalCursor()` simulando las transiciones reales de flechas de OpenCode (grafemas y saltos atómicos de tokens), envía un DEL (`0x7F`) por operación de borrado, escribe el texto añadido (`sendTextChunkToTerminal`, conserva `\n`/`\t` y descarta controles C0/C1 no seguros) y coloca el cursor en la nueva posición.
 - Actualiza `mSyncedText`, `mCursorPos`, `mPersistedText`, `mPersistedCursor`, notifica la selección al IME (`notifyImeSelection`) y programa un mirror check.
 
-`pasteIntoMirror()` se usa desde `TerminalView.pasteText()` (portapapeles de Termux y pegado del IME):
+`pasteIntoMirrorRange()` se usa tanto desde `TerminalView.pasteText()` (portapapeles de Termux) como desde `commitText()`/`replaceText()` (portapapeles de Gboard):
 
-- Si hay selección en el espejo, la reemplaza y sincroniza;
-- llama `mEmulator.paste(rawText)` para respetar bracketed-paste de Termux;
-- inserta el texto normalizado en el espejo y actualiza estado.
+- Si hay selección o rango forzado, la reemplaza y sincroniza;
+- llama `mEmulator.paste(rawText)` para respetar bracketed-paste y la conversión de saltos de Termux;
+- si OpenCode está en modo compacto (`prompt.paste != "full"` en `cli.json`), refleja en el espejo el token `[Pasted ~N lines] ` en vez del texto completo y registra su payload en `mPersistedPastedTokenPayloads`;
+- si se pega el mismo texto junto a un token existente (cursor en `token.end` o `token.end + 1`), OpenCode expande ese token en lugar de crear otro; el espejo reemplaza la etiqueta por el texto trimmeado y coloca el cursor antes del espacio final, replicando `kr()`;
+- si el pegado es multilínea pero no compacto, el espejo refleja el texto completo; tras el pegado se llama `requestImeRestart()` para que Gboard recargue contexto y sugerencias con el estado real.
 
-`deleteBackwardInEditor()` borra un clúster de grafema (o la selección) del espejo y sincroniza.
+`deleteBackwardInEditor()` borra un clúster de grafema (o la selección) del espejo y sincroniza; si el cursor está al final (o dentro) de un token compacto, borra la etiqueta completa y `syncEditorToTerminal()` envía un único DEL.
 
 ### Composición y selección
 
 - `notifyImeSelection()` llama `InputMethodManager.updateSelection(view, selStart, selEnd, compStart, compEnd)`; se programa en un runnable aparte (`notifyImeSelectionPosted`) para no reentrar en callbacks del IME.
 - `finishComposingText()` mantiene el texto en el espejo (no lo vacía como el camino `TYPE_NULL`); simplemente cierra la composición y sincroniza.
-- `requestImeRestart()` está *posted* fuera del callback del IME y usa `imm.restartInput(view)` para que Gboard descarte contexto/composición vieja cuando OpenCode limpia el prompt por su cuenta.
-- `resetImeMirrorState()` / `resetEditorState()` limpian espejo, cursor, spans, historial, callbacks pendientes y `mLastPromptSignature`; `resetEditorState(false)` no reinicia el IME (para usos internos).
+- `requestImeRestart()` está *posted* fuera del callback del IME y usa `imm.restartInput(view)` para que Gboard descarte contexto/composición vieja cuando OpenCode limpia el prompt, cuando se pega un token o cuando se adopta texto externo.
+- `resetImeMirrorState()` / `resetEditorState()` limpian espejo, cursor, spans, historial, payloads de tokens, callbacks pendientes y `mLastPromptSignature`; `resetEditorState(false)` no reinicia el IME (para usos internos).
 
-## 3. `ImePromptText`: geometría y Unicode
+## 3. `ImePromptText`: geometría, tokens y Unicode
 
 Clase pura (sin dependencias de Android) para poder testearla en JVM:
 
 - `codePointWidth()` / `clusterWidth()` / `displayWidth()`: ancho en columnas por clúster de grafema; los clústeres con presentación emoji (VS16, modificadores de tono, ZWJ, banderas, keycaps) miden 2 columnas, los combinantes no suman ancho extra.
 - `nextBoundary` / `previousBoundary` / `snapBefore` / `snapAfter` / `graphemeCount`: límites de grafema compatibles con Android/OpenTUI.
-- `wrap(text, width)`: envuelve como OpenCode en filas visuales (`Layout` con `count`, `rowStarts`, `rowEnds`), cortando por el último espacio que cabe o por límite de columnas sin partir clústeres.
+- `wrap(text, width)`: envuelve como OpenCode en filas visuales (`Layout` con `count`, `rowStarts`, `rowEnds`). Consume espacios en el corte y reconoce oportunidades de salto tras puntuación de apertura/cierre, separadores y guiones (`[ ] ( ) { } - . , : ; ! ? / \` y variantes españolas/Unicode comunes), mientras símbolos como `_ = @ ~ + * & % $ # ^ | < > ' "` quedan pegados a la palabra; si no hay oportunidad, corta por columnas sin partir clústeres.
 - `visualColumnToOffset` / `offsetToVisualColumn`: convierten columnas de terminal a offsets UTF-16 (y viceversa).
 - `findVisibleBase(layout, current, visibleLines)`: encuentra qué fila visual está arriba cuando OpenCode limita la altura del prompt y hace scroll interno.
-- `reconstructRenderedLines(lines, width)`: reconstruye texto desde filas renderizadas; si una fila corta y la siguiente palabra habría cabido, asume `\n` explícito; si no, asume wrap por espacio.
+- `reconstructRenderedLines(lines, width)`: reconstruye texto desde filas renderizadas; si la fila anterior termina en puntuación de corte, concatena sin insertar un espacio fantasma cuando fue wrap suave, o conserva `\n` si fue newline explícito; si una fila corta y la siguiente palabra habría cabido, asume `\n` explícito.
 - `syncRange(old, new)`: rango mínimo de reemplazo alineado a grafemas.
+- `isCompactPasteText()` / `mirrorPasteText()`: replican el criterio de OpenCode para compactar pegado (trim con 3+ líneas o >150 caracteres) y generan `[Pasted ~N lines] `.
+- `findPastedTokens()` y helpers asociados: localizan etiquetas `[Pasted ~N lines]` y modelan su semántica atómica:
+  - `pastedTokenContainingOffset`, `pastedTokenEndingAt`, `pastedTokenBeforeCursor`;
+  - `expandDeletionOverPastedTokens`: expande un rango de borrado que toca un token para eliminarlo entero;
+  - `deletionUnitCount`: cuenta cada token como una sola operación de DEL;
+  - `previousCursorOffset` / `nextCursorOffset`: replican el salto atómico de OpenCode (izquierda desde el final de un token salta antes del token y del grafema previo; derecha desde ahí salta tras el token).
 - `isPromptPlaceholderLine(line)`: reconoce los textos placeholder de OpenCode (`Ask anything… "…"`, `Run a command… "…"`, y la variante antigua `Ask anything, / for commands, @ for context…`). El chequeo de estilo/color se hace en `TerminalView`.
 
 ## 4. Geometría y detección del prompt en pantalla
@@ -126,8 +147,8 @@ OpenCode dibuja una caja con borde izquierdo y footer. El código asume la geome
 - `footerLooksLikePrompt`: el footer contiene `Build` o `esc `.
 - `promptShapeAt(rows, lastTextRow)`: valida con footer o con el borde inferior (`lastTextRow + 3`, buscando `▀`/`▄`).
 - `findPromptLastTextRow(rows)`: prueba primero `rows.length - 1 - mPromptRowFromBottom` (por defecto 6) y, si falla, escanea de abajo hacia arriba y reaprende el offset.
-- `promptNormalBackgroundRgb(rows, lastTextRow)`: color de fondo dominante de la fila footer (moda de los `columns` píxeles de fondo), para no depender de un color fijo del tema.
-- `findPromptCaretCell(rows, lastTextRow)`: busca una celda con fondo que contraste `>= 180` contra el fondo normal; si no hay, usa el fallback de fondo brillante (`>=180` en RGB). Es el bloque de cursor de OpenCode.
+- `promptNormalBackgroundRgb(rows, lastTextRow)`: color de fondo dominante de la fila footer (moda de los `columns` píxeles de fondo), usado por la detección de placeholder.
+- `findPromptCaretCell(rows, lastTextRow)`: devuelve directamente la celda del **cursor real del emulador** (`mEmulator.getCursorRow()`/`getCursorCol()`), validando que esté dentro de la caja del prompt. Antes se buscaba por contraste de fondo, pero el token compacto de OpenCode se pinta con fondo naranja de advertencia y se confundía con el bloque de cursor, arrastrando el espejo al inicio del token; leer el cursor del emulador es exacto para cualquier estilo.
 - `findPromptVisibleMapping(rows, layout, current)`: alinea las filas visibles del prompt con el `Layout` del espejo; devuelve `{filaVisualSuperior, primeraFilaEnPantalla}` o `null`.
 
 ### Placeholder gris
@@ -161,11 +182,11 @@ Efecto en todo el flujo:
 
 `resyncMirrorFromScreen()`:
 
-1. Calcula la firma de la pantalla (`buildPromptSignature`): fila final del prompt, texto de filas no vacías y celda de caret.
+1. Calcula la firma de la pantalla (`buildPromptSignature`): fila final del prompt, texto de filas no vacías y celda de caret real.
 2. **Prompt oculto** (`signature == "hidden"`): si es la primera vez (`!mHiddenPromptUi`), marca el flag, reinicia historial, cancela verificación de caret y, si el espejo tenía texto (p. ej. `/models`), lo limpia y llama `requestImeRestart()`. Mientras siga oculto, el resync no adopta nada: el usuario teclea en el campo `Search` y el espejo sigue esos edits localmente (Gboard ve `de`, no `modelsde`). Al volver el prompt visible se limpia el flag y, si se acaba de salir de un diálogo, se pone `mLastLocalImeActionMs = 0` para saltarse el settle y limpiar/adoptar el prompt inmediatamente.
 3. Si la firma no cambió y el espejo está estable, retorna temprano.
 4. Si `findEmptyPromptRow(rows) >= 0` (vacío real o placeholder): si el espejo no está vacío, lo limpia y reinicia el IME. Retorna.
-5. Si el prompt visible coincide con el layout del espejo (`isPromptVisibleOnScreen`): adopta/restaura espacios finales y sincroniza el caret desde la celda renderizada.
+5. Si el prompt visible coincide con el layout del espejo (`isPromptVisibleOnScreen`): adopta/restaura espacios finales y sincroniza el caret desde el cursor real renderizado.
 6. Si no coincide: intenta `adoptRenderedPromptText()` (una línea) y luego `adoptRenderedMultiLinePrompt()` (varias filas visibles, rechazando si el prompt toca el borde superior porque puede haber filas ocultas); si adopta, reinicia historial y IME.
 7. Al final sincroniza caret y guarda la nueva firma.
 
@@ -174,31 +195,27 @@ Invariantes importantes:
 - **Nunca recortar espacios finales del espejo** al adoptar texto visible: la pantalla recorta espacios, pero el espejo debe conservarlos; solo se añaden espacios invisibles cuando la columna del caret renderizado demuestra que existen.
 - Tras un submit/Enter, el reset del espejo no depende de que el layout multilínea coincida: basta que el prompt sea visible y no haya autocompletado.
 - Si el texto tiene un placeholder, nunca se adopta.
+- Tras un pegado compacto, el espejo refleja el token y `requestImeRestart()` recarga Gboard con el texto/cursor reales; el payload del token se conserva en `mPersistedPastedTokenPayloads`.
 
 ## 6. Toque en el prompt
 
 `sendMouseEventCode()` intercepta el clic izquierdo cuando `mUseTextInputType` está activo y llama `handlePromptClickSynchronously(col, fila)`:
 
-1. Si el espejo está vacío o la pantalla muestra placeholder, devuelve `false` (el clic se reenvía normal a OpenCode).
-2. Comprueba que el clic esté dentro de la columna 5..`5 + ancho` y busca el mapeo de fila visible.
-3. Convierte la columna visual en offset UTF-16 con `visualColumnToOffset`.
-4. Actualiza el cursor del espejo, avisa a Gboard (`finishComposingText`/selección programada) para que recargue la palabra bajo el toque.
-5. Mueve el caret real de OpenCode:
-   - Prompt de una línea: elige el extremo más cercano (`Ctrl+A` o `Ctrl+E`) y avanza/retrocede con flechas por grafema.
-   - Multilínea corto (`<=150` grafemas): `←` × total + `→` × objetivo.
-   - Multilínea largo: delta relativo por grafema.
-6. Programa `scheduleCaretVerification()` a 200 ms: lee la celda de caret renderizada, calcula el offset real y corrige con flechas si hace falta.
-7. Marca `mSuppressNextRelease` para que el `ACTION_UP` del mismo clic no se reenvíe a OpenCode.
-
-Si el clic cae fuera del prompt, se reenvía a OpenCode y se programa `scheduleCursorSyncFromScreen()` + `scheduleMirrorResyncFromScreen()`.
+1. Si el prompt no tiene foco o el espejo está vacío/placeholder, devuelve `false` (el clic se reenvía normal a OpenCode).
+2. Sana un espejo desviado intentando adoptar el texto renderizado y comprueba que el clic esté dentro de la columna 5..`5 + ancho`.
+3. Convierte la columna visual en offset UTF-16 con `visualColumnToOffset` sobre el mapeo de fila visible.
+4. Si el toque cae sobre un token compacto `[Pasted ~N lines]`, OpenCode lo expandirá a texto completo en su `onMouseDown`; si el payload del token es conocido, `expandPastedTokenInMirror()` reemplaza la etiqueta en el espejo por el texto trimmeado, coloca el cursor al final del texto insertado y reinicia el IME. Si el payload no se conoce, programa un resync para adoptar la pantalla tras la expansión.
+5. En un toque normal: cierra la composición de Gboard, actualiza la selección del espejo al offset mapeado y avisa a Gboard (`notifyImeSelectionPosted`) para que recargue la palabra bajo el toque.
+6. **El clic se reenvía a OpenCode**, que posiciona su propio caret nativamente; no se sintetizan `Ctrl+A`/`Ctrl+E` ni flechas para mover el caret. Así funciona también en prompts largos, con wrap o scroll.
+7. Si el clic cae fuera del prompt, se reenvía a OpenCode y se programa `scheduleCursorSyncFromScreen()` + `scheduleMirrorResyncFromScreen()`.
 
 ## 7. Teclado físico, flechas, historial y Enter
 
 En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 
-- `DEL` plano: `deleteBackwardInEditor()` (borra un grafema del espejo y sincroniza).
+- `DEL` plano: `deleteBackwardInEditor()` (borra un grafema o el token compacto completo del espejo y sincroniza).
 - `DPAD_UP/DOWN` planos y sin autocompletado/menú (`shouldInterceptPromptNavigation()`): `handleHistoryKeyFromView()`. Lee `~/.local/state/opencode/prompt-history.jsonl` en solo lectura, mantiene índice y borrador, y mueve el caret al final tras recargar una entrada. Si no toca historial, mueve el cursor una línea visual o al inicio/fin con `promptMoveUpTarget`/`promptMoveDownTarget`.
-- `DPAD_LEFT/RIGHT/HOME/END` planos: mueve el cursor del espejo por grafemas (`handleCursorKeyFromView`).
+- `DPAD_LEFT/RIGHT/HOME/END` planos: mueve el cursor del espejo por grafemas usando `previousCursorOffset`/`nextCursorOffset`, que respetan los tokens compactos atómicos de OpenCode.
 - `ENTER`: calcula `shouldResetMirrorOnSubmit()` (prompt visible, sin autocomplete, con texto). Envía Enter, y si corresponde resetea el espejo (`resetEditorState()`) y programa resync; si es menú/diálogo solo programa resync.
 - `ESCAPE`: programa resync para cuando cierre el menú/diálogo.
 - `Ctrl+C`: además de escribir el byte de control, limpia el espejo (`resetEditorState`) porque en OpenCode es `prompt.clear`.
@@ -206,24 +223,42 @@ En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 
 `performEditorAction()` (acción IME) hace el mismo reset condicional para Enter enviado por Gboard.
 
-## 8. Portapapeles
+## 8. Portapapeles y pegado compacto
 
 - `TermuxTerminalViewClient` y `TermuxTerminalSessionActivityClient` ahora llaman `mActivity.getTerminalView().pasteText(text)`.
 - El `TerminalView` de Termux Launcher tiene `doPaste()` → `mClient.onPasteRequest(this)`; nuestro `TermuxTerminalViewClient.onPasteRequest()` redirige a `doPaste()`, que lee el portapapeles y llama `pasteText()`.
-- `TerminalView.pasteText(text)` usa `pasteIntoMirror()` si `mUseTextInputType` está activo; si no, cae al `mEmulator.paste(text)` original.
-- `pasteIntoMirror()` llama `mEmulator.paste(rawText)` para bracketed paste y refleja el texto en el espejo; normaliza CRLF/CR a LF.
+- `TerminalView.pasteText(text)` usa `pasteIntoMirrorRange()` si `mUseTextInputType` está activo; si no, cae al `mEmulator.paste(text)` original.
+- `pasteIntoMirrorRange()` llama `mEmulator.paste(rawText)` para bracketed paste; normaliza CRLF/CR a LF y decide el texto visible del espejo:
+  - si OpenCode está en modo compacto y el texto trimmeado tiene 3+ líneas o >150 caracteres, inserta `[Pasted ~N lines] ` y guarda el payload en `mPersistedPastedTokenPayloads`;
+  - si se pega el mismo texto junto a un token existente, expande el token como hace OpenCode;
+  - si es multilínea no compacto, inserta el texto completo normalizado.
+- Gboard suele pegar por `commitText`/`replaceText` en vez de usar `doPaste()`: `shouldRouteAsOpenCodePaste()` detecta textos multilínea o compactos y los envía por `pasteIntoMirrorRange()` con el rango de selección/composición real, de modo que también reciben bracketed paste y compactación de OpenCode.
+- Tras el pegado se reinicia el IME para que Gboard recargue sugerencias/dictado con el token y el caret correctos.
 
-## 9. Logging y diagnóstico
+## 9. Dashboard Termux Home e inicio rápido
+
+La app Termux añade UI y lógica para el dashboard, separada del espejo IME:
+
+- **Arranque directo (`TermuxActivity.onServiceConnected`)**: si no hay sesiones y `show_native_home=false`, crea la sesión inicial con `openDashboardSession()` (`termux_dashboard_menu; exec bash -i` en una sesión `Dashboard`, vía `addToolSession()`) en lugar de `addNewSession()`. Si falla la creación, cae a una sesión normal. Con `show_native_home=true` crea la sesión normal y `maybeShowNativeHome()` muestra el overlay tras el primer `onResume`.
+- **Overlay nativo `native_home_overlay`**: tarjeta "Termux · Inicio" con botones Continuar terminal, Abrir dashboard, Actualizar, Comandos y No mostrar al iniciar. El toggle se guarda con `commit()` en `termux_home_options` y tiene efecto inmediato (`toggleNativeHome()`).
+- **Drawer y acciones rápidas**: botones `home_dashboard_button`, `update_packages_button`, `command_palette_button`; `openDashboardSession()` y `openUpdateSession()` usan `addToolSession()` para abrir una sesión nueva con nombre y comando; `requestPackageUpdate()` pide confirmación si OpenCode está en primer plano. La paleta de comandos incluye nueva sesión, dashboard, actualizar, pegar portapapeles, compartir transcripción, recargar propiedades, alternar inicio nativo y ajustes.
+- **Lista de sesiones**: `TermuxSessionsListViewController` muestra estado/acción de las sesiones y adapta el layout `item_terminal_sessions_list.xml`.
+- **Teclas extra contextuales**: `TermuxTerminalExtraKeys` alterna entre `extra-keys` (OpenCode) y `extra-keys-shell` (shell) y reconoce claves especiales `DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER` y `SCROLL`; `refreshContextualExtraKeys()` solo recarga si cambió la matriz/estilo. La configuración por defecto del usuario mantiene una sola fila de teclas extra.
+- **Scripts del dashboard**: viven en `extras/termux-home/` (`termux-home.sh`, `termux-dashboard`, `termux-update`, `config.sh`, `bashrc.snippet`) y no se compilan dentro del APK. `termux-home.sh` define el prompt de dos líneas, el menú del dashboard (sesiones recientes de OpenCode desde `opencode.db`, batería/IP, espacio, actualizar, logs, abrir sesión) y las funciones `termux-dashboard`/`termux-update`; `termux-update` ejecuta `pkg update && pkg upgrade -y` con log y bloqueo.
+
+## 10. Logging y diagnóstico
 
 - `TerminalView.TERMINAL_VIEW_KEY_LOGGING_ENABLED` es `false` por defecto y se controla con la preferencia de Termux *Debugging → Terminal View Key Logging* (`TermuxTerminalViewClient.onStart()`). Los logs `IME: ...` solo se emiten si ese flag está activo.
 - `TermuxActivity.applyOpencodeInputType()` emite un `Logger.logDebug("opencode foreground=...")` solo cuando el nivel de log de Termux es Debug; por defecto es Normal (`1`), así que no se escribe en logcat.
 - En la build de referencia se dejaron estos logs compilados para diagnóstico futuro, pero desactivados por defecto. No afectan al rendimiento ni a la privacidad en uso normal.
 
-## 10. Limitaciones y riesgos conocidos
+## 11. Limitaciones y riesgos conocidos
 
 - La geometría asume `startCol=5`, ancho `columns-9`, footer a `lastTextRow+2` y borde a `lastTextRow+3`. Si OpenCode cambia su layout, hay que revisar constantes y pruebas de detección.
+- El word wrap replica espacios y puntuación ASCII/española común; si OpenCode/OpenTUI cambia la segmentación Unicode de líneas, revisar `ImePromptText.wrap()`.
+- El pegado compacto depende de la semántica actual de OpenCode 2.x (token virtual `[Pasted ~N lines] `, `prompt.paste=compact`, extmark atómico, expansión al repetir pegado y al tocar el token). Si OpenCode cambia el formato del token o el comportamiento de borrado/expansión, actualizar `ImePromptText.findPastedTokens`/`mirrorPasteText` y `TerminalInputConnection`.
 - La reconstrucción multilínea es heurística en filas de ancho completo; se rechaza cuando el prompt toca el borde superior o el contenido es ambiguo, prefiriendo reset/restart antes que corromper texto.
-- El posicionamiento optimizado del caret usa `Ctrl+A`/`Ctrl+E` (defaults de OpenCode) con verificación posterior y fallback por flechas; si el usuario remapea esos keybinds, el fallback puede requerir más pasos.
+- El posicionamiento del caret en toques delega el movimiento real en el clic nativo de OpenCode y sincroniza el espejo con el cursor del emulador; si OpenCode deja de mover el cursor de terminal o lo oculta de forma anómala, revisar `findPromptCaretCell()`.
 - Los prefijos de placeholder son los de OpenCode actual (`Ask anything… "…"`, `Run a command… "…"`). Si se localizan o cambian, actualizar `ImePromptText.isPromptPlaceholderLine` y el test correspondiente.
 - Los logs de diagnóstico dependen del toggle de Termux y del nivel de log; si se quiere una build 100% sin código de diagnóstico, eliminarlos explícitamente antes de publicar (no recomendado si se quiere depurar).
-- `versionCode` y firma deben respetarse para actualizar sin desinstalar. La build actual usa `versionCode 1020` (igual que Termux Launcher `com.termux`); una build futura con `versionCode` mayor exige subir el nuestro antes de volver a instalar.
+- `versionCode` y firma deben respetarse para actualizar sin desinstalar. La build actual usa `versionCode 1002` (referencia de esta línea de pruebas); si el dispositivo tiene instalado un `versionCode` mayor, hay que subir el nuestro antes de instalar encima.

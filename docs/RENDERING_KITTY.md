@@ -33,12 +33,13 @@ En nuestra rama se sustituyeron los módulos equivalentes de `termux/termux-app`
 La app Termux original (no el launcher de Termux Launcher) necesitó estos ajustes para compilar y funcionar con los módulos nuevos:
 
 - `TerminalView`:
-  - se re-aplicó nuestro bloque IME/Gboard completo (`TerminalInputConnection`, `ImePromptText`, resync, toque, historial, placeholder, `mHiddenPromptUi` para diálogos de búsqueda);
+  - se re-aplicó nuestro bloque IME/Gboard completo (`TerminalInputConnection`, `ImePromptText`, resync con cursor real del emulador, toque con clic nativo, historial, placeholder, `mHiddenPromptUi` para diálogos de búsqueda, pegado compacto atómico y expansión de tokens);
   - wrappers de compatibilidad `setTypeface(Typeface)` y `requestAutoFillUsername()` / `requestAutoFillPassword()`;
   - `onPasteRequest(TerminalView)` en `TermuxTerminalViewClient` redirige a `doPaste()`/`pasteText()` para que el pegado pase por el espejo IME.
 - `TerminalBuffer`: se añadió `getScreenRowText(int)` para que el espejo IME lea las filas renderizadas.
 - `TermuxTerminalSessionClientBase`: se eliminaron los `@Override hasLogLevelDebug()`/`hasLogLevelVerbose()` porque la interfaz `TerminalSessionClient` de Termux Launcher ya no los declara.
-- `app/build.gradle`: `versionCode 1020`.
+- `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
+- Recursos y clases de la app para el dashboard/inicio rápido: `TermuxActivity`, `TermuxSessionsListViewController`, `TermuxTerminalExtraKeys`, `ExtraKeysConstants`, `TermuxPropertyConstants`, `TermuxSharedProperties`, layout `activity_termux.xml`, `item_terminal_sessions_list.xml`, iconos y estilos/temas (`values/`, `values-night/`).
 - Tests adaptados al módulo nuevo:
   - `KeyHandlerTest` espera `\033[32~` para `KEYCODE_SYSRQ` (comportamiento de Termux Launcher);
   - `OperatingSystemControlTest` usa un payload de 35000 bytes fijo (la constante upstream cambió);
@@ -47,8 +48,9 @@ La app Termux original (no el launcher de Termux Launcher) necesitó estos ajust
 
 ## Compatibilidad de actualización
 
-- Termux Launcher edición `com.termux` usa `versionCode 1020` y la misma testkey pública que nuestra build; por eso nuestro fork usa también `1020` y se instala encima conservando datos.
-- Si Termux Launcher sube de versión/`versionCode` en el futuro, hay que actualizar nuestros módulos y subir el `versionCode` como mínimo al suyo.
+- Termux Launcher edición `com.termux` usó `versionCode 1020` y la misma testkey pública que nuestra build. Esta línea de nuestro fork mantiene `versionCode 1002` como referencia de pruebas (con `versionName 0.118.3`).
+- Si en tu dispositivo está instalada una build con `versionCode` mayor (por ejemplo `1020`), Android no permitirá instalar la `1002` encima; sube `versionCode` en `app/build.gradle` (y el `TAG` del workflow) antes de compilar, sin cambiar la firma testkey.
+- Si Termux Launcher sube de versión/`versionCode` en el futuro, hay que actualizar nuestros módulos y subir el `versionCode` como mínimo al suyo si se quiere actualizar encima de esa build.
 
 ## Cómo actualizar el renderer
 

@@ -1,0 +1,7 @@
+# Añadir ~/bin al PATH (termux-dashboard, termux-update, etc.)
+export PATH="$HOME/bin:$PATH"
+
+# Biblioteca de dashboard, prompt y acciones rápidas de Termux
+if [[ $- == *i* && -t 1 && -r "$HOME/bin/termux-home.sh" ]]; then
+    . "$HOME/bin/termux-home.sh"
+fi

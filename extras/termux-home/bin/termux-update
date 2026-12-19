@@ -1,0 +1,77 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Actualiza los repositorios y los paquetes de Termux de forma segura y registrada.
+# Uso:
+#   termux-update            -> pkg update && pkg upgrade -y
+#   termux-update --check    -> solo pkg update
+set -u
+
+LOG_DIR="$HOME/.local/state/termux-home"
+LOG="$LOG_DIR/termux-update.log"
+STAMP="$LOG_DIR/last-update"
+mkdir -p "$LOG_DIR" 2>/dev/null || true
+
+CHECK_ONLY=0
+for arg in "$@"; do
+    case "$arg" in
+        --check) CHECK_ONLY=1 ;;
+        -h|--help)
+            echo "Uso: termux-update [--check]"
+            echo "  --check  Solo actualiza las listas de paquetes (pkg update)."
+            exit 0
+            ;;
+        *)
+            echo "Opción no reconocida: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if ! command -v pkg >/dev/null 2>&1; then
+    echo "No se encontró el comando pkg de Termux." >&2
+    exit 1
+fi
+
+if pgrep -x apt >/dev/null 2>&1 || pgrep -x apt-get >/dev/null 2>&1 || pgrep -x dpkg >/dev/null 2>&1; then
+    echo "Hay otro proceso de apt/dpkg en ejecución. Espera a que termine." >&2
+    exit 1
+fi
+
+ts() { date '+%Y-%m-%d %H:%M:%S'; }
+
+{
+    echo
+    echo "=== termux-update $(ts) ==="
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+        echo "Modo: solo actualizar repositorios (pkg update)"
+    else
+        echo "Modo: actualizar repositorios y paquetes (pkg update && pkg upgrade -y)"
+    fi
+} | tee -a "$LOG"
+
+run_update() {
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+        pkg update
+    else
+        pkg update && pkg upgrade -y
+    fi
+}
+
+if [ -t 1 ]; then
+    run_update 2>&1 | tee -a "$LOG"
+    rc=${PIPESTATUS[0]}
+else
+    run_update >>"$LOG" 2>&1
+    rc=$?
+fi
+
+if [ "$rc" -ne 0 ]; then
+    echo "termux-update falló (código $rc). Revisa $LOG" >&2
+    exit "$rc"
+fi
+
+if [ "$CHECK_ONLY" -eq 0 ]; then
+    ts > "$STAMP"
+    echo "Paquetes actualizados correctamente. Log: $LOG"
+else
+    echo "Índices de paquetes actualizados. Log: $LOG"
+fi

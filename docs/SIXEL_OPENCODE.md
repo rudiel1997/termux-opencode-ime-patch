@@ -2,7 +2,7 @@
 
 ## 1. Sixel y Kitty en Termux
 
-El soporte Sixel ya está en el `master` oficial de `termux/termux-app` (`29e2f153`, 2026-12-10):
+El soporte Sixel ya está en el `master` oficial de `termux/termux-app` (`29e2f153`, 2026-12-11):
 
 - `terminal-emulator/src/main/java/com/termux/terminal/TerminalSixel.java`
 - `terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java`
@@ -41,7 +41,7 @@ Medición histórica en una sesión con ~350 capturas usando solo Sixel (Termux 
 
 `packages/tui/src/component/media/viewer.tsx` sigue con `protocol="auto"`; no se toca.
 
-En la build actual `1020` (con Kitty) **no es necesario** aplicar este parche a OpenCode; se conserva como alternativa para builds de Termux que no tengan Kitty.
+En la build actual `1002` (con Kitty) **no es necesario** aplicar este parche a OpenCode; se conserva como alternativa para builds de Termux que no tengan Kitty.
 
 ### Estado en Termux (paquete `opencode`)
 
