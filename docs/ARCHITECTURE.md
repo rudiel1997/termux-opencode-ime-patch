@@ -4,24 +4,27 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-`patches/0001-termux-kitty-ime.patch` (contra `termux/termux-app` `e2b18af`) es la implementación completa (127 archivos, +29311/−4512). Se compone de estas capas:
+Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de tres capas:
 
-1. **Renderer y protocolos de imagen** (port de Termux Launcher v1.3.0, commit `6779459`, con estrategia híbrida): sustituye `terminal-emulator/src/main` y `terminal-view/src/main` por los módulos de Termux Launcher (Kitty graphics, Sixel/iTerm, `KittyGraphicsProtocol`, `KittyImageStore`, `KittyPlacement`, `KittyUnicodePlaceholder`, `KittyLayerPainter`, `TerminalRenderer` cacheado, `RowRenderCache`, `TerminalRowNodes`, recursos de `terminal-view`, tests adaptados), conservando el soporte TIFF del upstream (`TiffImage.java` + `TerminalBitmap.decodeByteArray`) y adaptando los fixes upstream de bitmaps: `8f175af` ya estaba cubierto por el renderer de Launcher; `b9b45eb` (batching) se portó con `drawBitmapRun()`/`TerminalBuffer.setSixelRect(...)`; `e2b18af` (overlays de selección/cursor) se portó con `drawBitmapOverlayRange()`. Ver [RENDERING_KITTY.md](RENDERING_KITTY.md).
-2. **IME/Gboard sobre esa base**:
-   - `TerminalView.java`: bloque IME re-aplicado sobre el `TerminalView` de Termux Launcher (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), más wrappers de compatibilidad (`setTypeface(Typeface)`, `requestAutoFillUsername/Password`).
-   - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 14 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
-   - `TerminalBuffer.java`: `getScreenRowText(int)` añadido al buffer del renderer nuevo y `setSixelRect(int, long, Rect)` reutilizable para batching de celdas bitmap contiguas.
-   - `TerminalBitmap.java` y `TiffImage.java`: `decodeByteArray(...)` detecta TIFF y conserva el soporte upstream restaurado en el rebase a `e2b18af`.
-   - `TerminalRenderer.java`: adaptaciones de batching (`drawBitmapRun`) y overlays de selección/cursor (`drawBitmapOverlayRange`) sobre el renderer cacheado de Launcher.
-   - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador, overlay nativo de inicio, dashboard/acciones rápidas, paleta de comandos, toggle `show_native_home` y apertura directa del dashboard en el arranque en frío.
-   - `TermuxTerminalViewClient.java` / `TermuxTerminalSessionActivityClient.java`: pegado a través de `TerminalView.pasteText()`, `addToolSession()` para abrir dashboard/update en una sesión nueva y `onPasteRequest()` redirigido al `doPaste()` del renderer nuevo.
-   - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
-   - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
-   - `TermuxTerminalSessionClientBase.java`: se eliminan `@Override hasLogLevelDebug()/hasLogLevelVerbose()` porque la interfaz del módulo Launcher ya no los declara.
-   - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
-   - `terminal-emulator/src/test`: adaptaciones mínimas para el módulo Launcher (`boldWithBright=false`, payload OSC52 de 35000, expectativa `\033[32~` para SYSRQ); la suite conserva los 147 tests (más los 14 de `ImePromptTextTest` en `terminal-view`).
-
-`patches/0002-ci-ime-build.patch` solo añade la rama al CI y el draft release `ime-opencode-1002-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
+1. **Base Kitty oficial (parche `0001-termux-kitty-graphics-pr5238.patch`)**: contenido del PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) de Kota Matsumoto (`@kotamat`), commit de la PR `27eea1b9` (aplicado como `fed55ef6`). Añade `KittyImage`, `TerminalEmulator.doApcKittyGraphics`, `TerminalBitmap.buildForKittyImage`, soporte en `TerminalBuffer` y tests `KittyGraphicsTest`; conserva Sixel, iTerm y TIFF del upstream.
+2. **Capas propias de renderizado/rendimiento e IME/dashboard (parche `0002-termux-ime-dashboard-official.patch`)**:
+   - **Kitty como capa de placements anclada a filas**: `KittyPlacement`, anclas en `TerminalRow`, `TerminalBuffer.putKittyPlacement/collectVisibleKittyPlacements/applyDecodedKittyBitmap`, `TerminalEmulator.placeKittyImage` (para `i` + `c`/`r` explícitos), `TerminalRenderer.renderKittyPlacements` ordenado por `z` y dibujado directo desde bitmap fuente. Las celdas debajo quedan intactas, así los espacios/borrados de OpenTUI no borran la imagen.
+   - **Caché y asincronía**: `KittyImageCache` (huella FNV muestreada por contenido, LRU 12/32 MiB, pool `TermuxKittyDecoder` de 1–2 hilos, callbacks agrupados, aplicación en hilo principal vía `TerminalSession.postOnMainThread`), límites de `mKittyImages` 32 imágenes/32 MiB.
+   - **Base64 en bloque**: `TerminalEmulator.append` detecta payloads `APC _G` y llama a `KittyImage.readImageBytes`, que decodifica cuartetos completos (con arrastre de bits/cuotas parciales entre reads y fallback `readImageChar` para padding/invalid).
+   - **Renderizado cacheado**: `TerminalRowCache` graba filas en `RenderNode` (API ≥ 29, hardware) y las reproduce sin cambios; `TerminalRenderer` dibuja después la capa Kitty.
+   - **Flujo de salida**: `TerminalSession` drena el PTY en lotes de hasta 64 KB con presupuesto de 4 ms por turno y respeta `DECSET 2026` (hold con timeout 150 ms renovable).
+   - **IME/Gboard sobre el `TerminalView` oficial**:
+     - `TerminalView.java`: bloque IME completo (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), `pasteText()` y `requestImeRestart()`.
+     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 14 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
+     - `TerminalBuffer.java`: `getScreenRowText(int)` añadido para leer filas renderizadas; el resto de cambios de buffer son la capa de placements Kitty.
+     - `TerminalBitmap.java`: `decodeKittyImageSource(...)` para el bitmap fuente de Kitty; se conserva `decodeByteArray(...)` con detección TIFF del upstream.
+     - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador, overlay nativo de inicio, dashboard/acciones rápidas, paleta de comandos, toggle `show_native_home` y apertura directa del dashboard en el arranque en frío.
+     - `TermuxTerminalViewClient.java` / `TermuxTerminalSessionActivityClient.java`: pegado a través de `TerminalView.pasteText()`, `addToolSession()` para abrir dashboard/update en una sesión nueva.
+     - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
+     - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
+     - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
+     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 14 en `terminal-view`.
+3. **CI opcional (parche `0003-ci-official-kitty-build.patch`)**: añade la rama `ime-opencode-official-kitty` al CI y el draft release `ime-opencode-1002-official-kitty-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
 
 ## Flujo general
 
@@ -227,8 +230,7 @@ En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 
 ## 8. Portapapeles y pegado compacto
 
-- `TermuxTerminalViewClient` y `TermuxTerminalSessionActivityClient` ahora llaman `mActivity.getTerminalView().pasteText(text)`.
-- El `TerminalView` de Termux Launcher tiene `doPaste()` → `mClient.onPasteRequest(this)`; nuestro `TermuxTerminalViewClient.onPasteRequest()` redirige a `doPaste()`, que lee el portapapeles y llama `pasteText()`.
+- `TermuxTerminalViewClient` y `TermuxTerminalSessionActivityClient` ahora llaman `mActivity.getTerminalView().pasteText(text)` en vez de `mEmulator.paste(text)` directo.
 - `TerminalView.pasteText(text)` usa `pasteIntoMirrorRange()` si `mUseTextInputType` está activo; si no, cae al `mEmulator.paste(text)` original.
 - `pasteIntoMirrorRange()` llama `mEmulator.paste(rawText)` para bracketed paste; normaliza CRLF/CR a LF y decide el texto visible del espejo:
   - si OpenCode está en modo compacto y el texto trimmeado tiene 3+ líneas o >150 caracteres, inserta `[Pasted ~N lines] ` y guarda el payload en `mPersistedPastedTokenPayloads`;

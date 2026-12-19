@@ -1,38 +1,49 @@
-# Termux + OpenCode IME/Gboard + Kitty renderer patch (arm64)
+# Termux + OpenCode IME/Gboard + Kitty oficial + dashboard (arm64)
 
-Guía reproducible y parches autocontenidos para reconstruir la implementación que permite usar **Gboard con sugerencias, autocorrección, dictado por voz, toque, portapapeles, pegado compacto e historial** con la TUI de **OpenCode** dentro de **Termux**, y que además incorpora:
+Guía reproducible y parches autocontenidos para reconstruir una build de **Termux** con:
 
-- el **renderizador Kitty graphics + cache de filas** derivado de Termux Launcher v1.3.0 (a su vez basado en el protocolo y adaptaciones de kitty), mantenido en nuestro fork con estrategia híbrida para no perder funcionalidad mientras migramos piezas al renderer oficial;
-- el **dashboard Termux Home / inicio rápido** con overlay nativo opcional, botones de drawer, paleta de comandos, actualización registrada y sesiones recientes de OpenCode.
+- **IME/Gboard completo para OpenCode**: sugerencias, autocorrección, dictado por voz, toque, portapapeles, pegado compacto atómico e historial, mediante un espejo del prompt sobre el `TerminalView` oficial.
+- **Kitty graphics oficial** basado en el PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) (`APC _G`), sin código ni dependencias de Termux Launcher.
+- **Capa de renderizado y rendimiento propia** encima de esa base: colocaciones Kitty ancladas a filas, caché de imágenes decodificadas, decodificación asíncrona en workers, decodificación base64 en bloque, caché de filas con `RenderNode`, drenaje del PTY por lotes y modo de salida sincronizada (`DECSET 2026`).
+- **Dashboard Termux Home / inicio rápido** con overlay nativo opcional, botones de drawer, paleta de comandos, actualización registrada y sesiones recientes de OpenCode.
+- **Sixel/iTerm/TIFF conservados** del renderer oficial de Termux.
 
-La implementación se aplica sobre `termux/termux-app` `master` (`e2b18af`, que ya incluye Sixel y TIFF) y sustituye los módulos `terminal-emulator`/`terminal-view` por los de **Termux Launcher v1.3.0** (`PickleHik3/termux-launcher`, commit `6779459`, GPLv3), re-aplicando encima nuestro espejo IME/Gboard, los cambios de la app para el dashboard y la compatibilidad con la app Termux estándar. El renderer queda vendorizado en nuestro fork, sin dependencia de compilación/ejecución con Termux Launcher, y las mejoras aplicables de `termux/termux-app` se revisan y adaptan una a una. No requiere modificar OpenCode ni sus datos.
+La implementación se aplica sobre `termux/termux-app` `master` en `e2b18af` (que ya incluye Sixel y TIFF), añade primero el contenido del PR `#5238` y encima nuestras capas. No requiere modificar OpenCode ni sus datos. La línea anterior basada en Termux Launcher queda preservada como referencia histórica en el fork privado, pero **esta línea no usa ni vendoriza código de Termux Launcher**.
 
-> **Estado de referencia verificado (2026-12-19):** rama privada `ime-opencode-suggestions`, commit `2522c986` (rebasado sobre `termux-app` `e2b18af`), build `0.118.3+2522c98`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
+> **Estado de referencia verificado (2026-12-19):** rama `ime-opencode-official-kitty`, commit `714e216f` (tag `good/ime-kitty-official-1002-714e216`), build `0.118.3+714e216`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
 
 ## Contenido
 
 | Ruta | Para qué sirve |
 |---|---|
-| [`patches/0001-termux-kitty-ime.patch`](patches/0001-termux-kitty-ime.patch) | Implementación completa: módulos `terminal-emulator`/`terminal-view` con Kitty graphics + renderer optimizado (derivado de Termux Launcher/kitty, con fixes upstream de bitmaps y soporte TIFF conservado), espejo IME/Gboard (incluido pegado compacto atómico y cursor real), integración en la app, dashboard/acciones rápidas, `versionCode 1002`/`versionName 0.118.3` y tests (127 archivos contra `termux-app e2b18af`). |
-| [`patches/0002-ci-ime-build.patch`](patches/0002-ci-ime-build.patch) | CI opcional: tests/build en la rama IME y subida del APK arm64 a un draft release `ime-opencode-1002-test`. |
+| [`patches/0001-termux-kitty-graphics-pr5238.patch`](patches/0001-termux-kitty-graphics-pr5238.patch) | Base Kitty graphics del PR oficial `#5238` de Kota Matsumoto (`@kotamat`) sobre `e2b18af`: `KittyImage`, parser/decoder `APC _G`, soporte en `TerminalBitmap`/`TerminalBuffer`/`TerminalEmulator` y sus tests. |
+| [`patches/0002-termux-ime-dashboard-official.patch`](patches/0002-termux-ime-dashboard-official.patch) | Nuestras capas sobre el renderer oficial + PR `#5238`: colocaciones Kitty ancladas a filas, caché de imágenes y decodificación asíncrona/en bloque, `TerminalRowCache`, batching de PTY, `DECSET 2026`, bloque IME/Gboard, dashboard/overlay/teclas contextuales y tests. |
+| [`patches/0003-ci-official-kitty-build.patch`](patches/0003-ci-official-kitty-build.patch) | CI opcional: tests/build en la rama `ime-opencode-official-kitty` y subida del APK arm64 a un draft release `ime-opencode-1002-official-kitty-test`. |
 | [`patches/optional-opencode-media-blocks.patch`](patches/optional-opencode-media-blocks.patch) | Parche opcional de una línea para OpenCode cuando se usa una build de Termux solo con Sixel: thumbnails inline en `blocks` y visor en `auto`. No es necesario en esta build con Kitty. |
 | [`extras/termux-home/`](extras/termux-home/README.md) | Scripts opcionales del shell para el dashboard Termux Home (`~/bin/termux-home.sh`, `termux-dashboard`, `termux-update`), configuración y fragmento de `.bashrc`. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Espejo IME, pegado compacto, detección de prompt/placeholder, toque, historial, diálogos de búsqueda, dashboard y arquitectura general. |
-| [`docs/RENDERING_KITTY.md`](docs/RENDERING_KITTY.md) | Qué se portó de Termux Launcher, por qué acelera fotos, clases nuevas, compatibilidad con la app estándar y cómo actualizarlo. |
-| [`docs/UPSTREAM_UPDATE_PLAYBOOK.md`](docs/UPSTREAM_UPDATE_PLAYBOOK.md) | Procedimiento paso a paso para actualizar el parche cuando Termux o Termux Launcher saquen versiones nuevas. |
-| [`docs/BUILD_TEST_VERIFY.md`](docs/BUILD_TEST_VERIFY.md) | Build local/CI, firma/versionCode, verificación de APK y matriz de pruebas reales (incluido dashboard y pegado compacto). |
-| [`docs/SIXEL_OPENCODE.md`](docs/SIXEL_OPENCODE.md) | Base Sixel, Kitty, y estado del reporte/PR enviado al paquete `opencode` de Termux por el lag de thumbnails. |
-| [`docs/REFERENCE_SNAPSHOT.md`](docs/REFERENCE_SNAPSHOT.md) | Datos exactos de la build validada, tests, dispositivo, pruebas reales y riesgos conocidos. |
+| [`docs/RENDERING_KITTY.md`](docs/RENDERING_KITTY.md) | Arquitectura Kitty oficial + PR `#5238` + capa de colocaciones ancladas, cachés, asincronía, base64 en bloque y cache de filas. |
+| [`docs/UPSTREAM_UPDATE_PLAYBOOK.md`](docs/UPSTREAM_UPDATE_PLAYBOOK.md) | Procedimiento paso a paso para actualizar la base de Termux o el PR Kitty oficial sin depender de Termux Launcher. |
+| [`docs/BUILD_TEST_VERIFY.md`](docs/BUILD_TEST_VERIFY.md) | Build local/CI, firma/versionCode, verificación de APK y matriz de pruebas reales. |
+| [`docs/SIXEL_OPENCODE.md`](docs/SIXEL_OPENCODE.md) | Base Sixel, Kitty y estado del reporte/PR enviado al paquete `opencode` de Termux. |
+| [`docs/REFERENCE_SNAPSHOT.md`](docs/REFERENCE_SNAPSHOT.md) | Datos exactos de la build validada, tests, dispositivo, mediciones y riesgos conocidos. |
 | [`LICENSE`](LICENSE) / [`LICENSE.md`](LICENSE.md) | Texto completo GPLv3 y resumen de licencias del repositorio y excepciones heredadas. |
-| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Atribuciones y avisos de Termux, Termux:Monet, Termux Launcher, kitty, Terminal Emulator for Android, AOSP, Ghostty, Windows Terminal y `termux-shared`. |
+| [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) | Atribuciones y avisos de Termux, PR `#5238`, Termux Launcher (inspiración), kitty, Terminal Emulator for Android, AOSP, `termux-shared` y OpenCode. |
 | [`scripts/verify-apk.sh`](scripts/verify-apk.sh) | Verificación automática de badging, ABI, firma, SHA-256 y presencia de código IME/Kitty/dashboard en DEX. |
 
-## Base de Termux y Kitty
+## Base oficial y arquitectura
 
-- `termux/termux-app` `master` `e2b18af452cd4a67e349e85a2de74b226613717b` ya contiene Sixel (`TerminalSixel`, `TerminalBitmap`, `TerminalRenderer`) y decodificación TIFF.
-- Para Kitty graphics y el renderer optimizado, el parche usa como base el código de `terminal-emulator`/`terminal-view` de `PickleHik3/termux-launcher` **v1.3.0** (`67794593008a8b4e6cac1274085aaeb9347d1976`), que implementa Kitty graphics Tier 2 + animaciones/placeholders y el cache de filas. El protocolo y las adaptaciones originales de kitty se documentan en [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) y [`docs/RENDERING_KITTY.md`](docs/RENDERING_KITTY.md).
-- **Estrategia híbrida:** conservamos el renderer completo vendorizado en nuestro fork (sin depender de Termux Launcher en build/ejecución) y migramos piezas hacia el renderer oficial de Termux de forma incremental. En el rebase a `e2b18af` revisamos los tres commits nuevos de bitmaps: el fix de texto a la izquierda ya estaba cubierto por el renderer de Launcher y no se duplicó; el batching de celdas bitmap y los overlays de selección/cursor se adaptaron a nuestro renderer; además se conservó el soporte TIFF de upstream en `TiffImage.java`/`TerminalBitmap.decodeByteArray`.
-- OpenCode/OpenTUI en modo `protocol="auto"` elige **Kitty** antes que Sixel; por eso las fotos y thumbnails dejan de redibujarse como mapas de bits Sixel al hacer scroll y pasan por `KittyImageStore`/`KittyPlacement`/`KittyLayerPainter` con caches de filas.
+1. **`termux/termux-app` `master` `e2b18af`** (`e2b18af452cd4a67e349e85a2de74b226613717b`): renderer oficial con Sixel, iTerm images, `TerminalBitmap` y decodificación TIFF.
+2. **PR `#5238`** (`termux/termux-app#5238`, commit `27eea1b9`, aplicado como `fed55ef6`): añade el protocolo Kitty graphics `APC _G` sobre el renderer oficial (`KittyImage`, `TerminalEmulator`, `TerminalBitmap`, `TerminalBuffer`). Sigue abierto en upstream; nuestro parche 0001 contiene exactamente ese cambio sobre `e2b18af`.
+3. **Capas propias (parche 0002)**:
+   - **Colocaciones ancladas a filas**: para placements con `i` (image id), `c` y `r`, `KittyPlacement` se ancla a un `TerminalRow` y se dibuja como capa ordenada por `z` sobre la cuadrícula de celdas, desde el bitmap fuente y el rectángulo de origen. Las celdas debajo quedan intactas, así los espacios/borrados que OpenTUI envía después no borran ni parpadean la imagen. Los placements sin `c`/`r` o sin image id siguen usando el camino de celdas bitmap del PR.
+   - **Caché de imágenes y decodificación asíncrona**: `KittyImageCache` identifica el contenido por una huella FNV muestreada + formato/dimensiones, reutiliza el bitmap fuente aunque OpenTUI retransmita con nuevos image ids y decodifica en workers (`TermuxKittyDecoder`, 1–2 hilos) las primeras apariciones, aplicando el bitmap en el hilo principal a todos los placements pendientes. Límite: 12 entradas / 32 MiB.
+   - **Payload base64 en bloque**: `TerminalEmulator.append` detecta tramos de payload Kitty y `KittyImage.readImageBytes` decodifica cuartetos completos de una vez, contemplando cuartetos parciales entre lecturas del PTY (4 KB) y padding en el camino lento.
+   - **Renderizado cacheado**: `TerminalRowCache` graba cada fila en un `RenderNode` (API ≥ 29, canvas hardware) y la reproduce mientras no cambie; la capa Kitty se dibuja después con un `drawBitmap` por placement.
+   - **Flujo de salida**: `TerminalSession` drena el PTY en lotes con presupuesto de 4 ms por turno y respeta `DECSET 2026` (synchronized output, timeout 150 ms renovable mientras llegan datos). Los frames Kitty de OpenTUI se muestran completos y sin parpadeo.
+4. **IME/Gboard y dashboard**: bloque IME sobre el `TerminalView` oficial, `ImePromptText`, pegado compacto atómico, detección de OpenCode en primer plano, overlay nativo, drawer/paleta/acciones y teclas extra de una sola fila (`extra-keys` / `extra-keys-shell`).
+
+Ver [docs/RENDERING_KITTY.md](docs/RENDERING_KITTY.md) y [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) para el detalle.
 
 ## Inicio rápido
 
@@ -42,17 +53,22 @@ Requisitos: `git`, JDK 17, Android SDK/Gradle wrapper del repo (Termux o Linux).
 git clone https://github.com/termux/termux-app.git
 cd termux-app
 git fetch --tags origin
-git checkout -b ime-opencode-suggestions e2b18af452cd4a67e349e85a2de74b226613717b
+git checkout -b ime-opencode-official-kitty e2b18af452cd4a67e349e85a2de74b226613717b
 
-git apply --check /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
-git apply /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
+P=/ruta/a/termux-opencode-ime-patch
+git apply --check "$P/patches/0001-termux-kitty-graphics-pr5238.patch"
+git apply "$P/patches/0001-termux-kitty-graphics-pr5238.patch"
+git apply --check "$P/patches/0002-termux-ime-dashboard-official.patch"
+git apply "$P/patches/0002-termux-ime-dashboard-official.patch"
 
 # Opcional: CI de la rama + draft release (revisa antes el tag/versionCode del workflow)
-git apply /ruta/a/termux-opencode-ime-patch/patches/0002-ci-ime-build.patch
+git apply "$P/patches/0003-ci-official-kitty-build.patch"
 
 git add -A
-git commit -m "feat: port Kitty renderer, IME/Gboard and Termux dashboard"
+git commit -m "feat: official writer + PR 5238 Kitty + IME/dashboard layers"
 ```
+
+Los tres parches reproducen exactamente el árbol de la build de referencia `714e216f` (39 archivos, +8590/−88 contra `e2b18af`; parche 0001: 6 archivos del PR; parche 0002: 36 archivos entre app/terminal/shared; parche 0003: 2 workflows).
 
 Tests locales (en Termux o Linux):
 
@@ -62,7 +78,7 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-En Termux `:app:testDebugUnitTest` está bloqueado por el `aapt2` Linux x86_64; esa tarea se valida en CI Linux con `:app:testDebugUnitTest`. Para comprobar `:app:compileDebugJavaWithJavac` localmente en Termux puede pasarse el `aapt2` de Termux:
+En Termux `:app:testDebugUnitTest` está bloqueado por el `aapt2` Linux x86_64; esa tarea se valida en CI Linux. Para comprobar `:app:compileDebugJavaWithJavac` localmente en Termux puede pasarse el `aapt2` de Termux:
 
 ```bash
 ./gradlew :app:compileDebugJavaWithJavac \
@@ -93,16 +109,14 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `bash scripts/ve
 3. **No bajes el `versionCode`** por debajo del instalado. El fork mantiene `1002` como referencia para esta línea de pruebas; si tu dispositivo tiene instalado un `versionCode` mayor (por ejemplo `1020` de builds previas de Termux Launcher), Android rechazará instalar encima y tendrás que subir el `versionCode` del fork antes de compilar.
 4. **No instales por ADB mientras OpenCode/el agente corre en ese mismo dispositivo**: instalar el APK mata la sesión en curso. Copia el APK a `/sdcard/Download/` e instálalo manualmente desde Android.
 5. **No toques OpenCode** para esta implementación. El parche de IME/render es solo de Termux.
-6. Los logs de diagnóstico del IME están detrás de *Termux → Debugging → Terminal View Key Logging* (desactivado por defecto). Puedes dejarlos compilados para depurar fallos futuros.
+6. Los logs de diagnóstico del IME están detrás de *Termux → Debugging → Terminal View Key Logging* (desactivado por defecto).
 
 ## Actualización futura en 3 pasos
 
-1. Actualizar la base a `termux/termux-app` `master`/release nuevo (verifica que incluya Sixel) y revisar los commits nuevos de `terminal-emulator`/`terminal-view` contra nuestro renderer híbrido para portar solo lo que no esté ya cubierto.
-2. Aplicar `patches/0001-termux-kitty-ime.patch` con `git apply --3way` (o resolver los conflictos de `TerminalRenderer`/`TerminalBuffer`/`TerminalBitmap` manteniendo nuestro renderer y adaptando los fixes upstream aplicables) y seguir [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
-3. Pasar tests locales + CI, verificar APK, actualizar `THIRD_PARTY_NOTICES.md` si cambia la procedencia y probar en dispositivo con la matriz de [docs/BUILD_TEST_VERIFY.md](docs/BUILD_TEST_VERIFY.md).
+1. Actualizar la base a `termux/termux-app` `master`/release nuevo y, si el PR `#5238` todavía no está fusionado, actualizar el parche 0001 al commit/PR vigente (si ya está fusionado en `master`, omitir 0001).
+2. Aplicar `0002-termux-ime-dashboard-official.patch` con `git apply --3way` y resolver conflictos conservando las capas propias: colocaciones Kitty ancladas a filas, cachés, asincronía, base64 en bloque, `DECSET 2026`, IME y dashboard. Ver [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
+3. Ejecutar tests locales + CI, verificar APK con `scripts/verify-apk.sh`, actualizar `THIRD_PARTY_NOTICES.md` si cambia la procedencia y probar en dispositivo con la matriz de [docs/BUILD_TEST_VERIFY.md](docs/BUILD_TEST_VERIFY.md).
 
 ## Origen y licencia
 
-Los parches derivan de `termux/termux-app` (GPL-3.0-only), de `Termux-Monet/termux-monet` y de `PickleHik3/termux-launcher` v1.3.0 (`6779459`, GPL-3.0-only, del que procede el renderer Kitty/Sixel y el cache de filas), de `kovidgoyal/kitty` (GPL-3.0-only, protocolo y adaptaciones como `KittyCursorTrail.java`/animaciones de `KittyImageStore`) y de código heredado de Terminal Emulator for Android y AOSP (Apache-2.0), además de comportamientos inspirados en Ghostty y Windows Terminal (MIT). La implementación propia de espejo IME, dashboard y extras se desarrolló para uso personal en `rudiel1997/termux-sixel-arm64`.
-
-Consulta [LICENSE.md](LICENSE.md), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y [docs/RENDERING_KITTY.md](docs/RENDERING_KITTY.md) para la atribución completa y los textos de licencia.
+Los parches derivan de `termux/termux-app` (GPL-3.0-only), del PR `#5238` de Kota Matsumoto (`@kotamat`) sobre ese mismo proyecto (GPL-3.0-only) y de nuestras capas propias para IME/dashboard/rendimiento. La línea histórica con renderer portado de `PickleHik3/termux-launcher` v1.3.0 queda preservada en el fork privado como referencia, pero no forma parte de estos parches; se reconoce su influencia en las ideas de caché de filas y batching. El protocolo Kitty graphics pertenece a `kovidgoyal/kitty` (GPL-3.0-only) como especificación pública de referencia. Consulta [LICENSE.md](LICENSE.md), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y [docs/RENDERING_KITTY.md](docs/RENDERING_KITTY.md).

@@ -8,10 +8,10 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `2522c98`:
+Resultado esperado en la referencia `714e216f`:
 
 - `:terminal-view`: **14 tests** (`ImePromptTextTest`), 0 fallos.
-- `:terminal-emulator`: **147 tests**, 0 fallos.
+- `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
 
 `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64 que descarga Gradle; esa tarea se valida en CI Linux. Para comprobar solo la compilación Java de la app en Termux puede usarse el `aapt2` de Termux:
 
@@ -23,26 +23,26 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
 
 ## 2. GitHub Actions / CI
 
-El workflow `patches/0002-ci-ime-build.patch`:
+El workflow `patches/0003-ci-official-kitty-build.patch`:
 
-- `debug_build.yml`: builds `assembleDebug` para `apt-android-7` y `apt-android-5`; en la rama `ime-opencode-suggestions` sube el APK `arm64-v8a` de `apt-android-7` a un draft release `ime-opencode-1002-test`.
+- `debug_build.yml`: builds `assembleDebug` para `apt-android-7` y `apt-android-5`; en la rama `ime-opencode-official-kitty` sube el APK `arm64-v8a` de `apt-android-7` a un draft release `ime-opencode-1002-official-kitty-test`.
 - `run_tests.yml`: ejecuta tests en la rama.
 - Los pasos `upload-artifact` originales se desactivan con `if: false` para evitar duplicados; puedes reactivarlos si prefieres artifacts en lugar de draft release.
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia (`2522c98`):
+Runs de referencia (`714e216f`):
 
-- Build push: `50493540800` — success.
-- Unit tests push: `50493540792` — success.
+- Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
+- Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
 
 Comandos útiles:
 
 ```bash
-gh run list --repo TU_USUARIO/TU_FORK --branch ime-opencode-suggestions --limit 10 \
+gh run list --repo TU_USUARIO/TU_FORK --branch ime-opencode-official-kitty --limit 10 \
   --json databaseId,workflowName,event,status,conclusion,headSha,url
 
-gh release download ime-opencode-1002-test -R TU_USUARIO/TU_FORK -p '*arm64-v8a.apk' -D /ruta/temporal
+gh release download ime-opencode-1002-official-kitty-test -R TU_USUARIO/TU_FORK -p '*arm64-v8a.apk' -D /ruta/temporal
 ```
 
 ## 3. Build manual del APK
@@ -84,17 +84,17 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia `0.118.3+2522c98`) |
+| versionName | `0.118.3+<sha>` (referencia `0.118.3+714e216`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi` y `findPastedTokens` en alguna `classes*.dex` |
 | Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
-| Código Kitty | `KittyGraphicsProtocol` y `KittyLayerPainter` en alguna `classes*.dex` |
-| SHA-256 de referencia | `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3` |
+| Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache` y `readImageBytes` en alguna `classes*.dex` |
+| SHA-256 de referencia | `8cf1645888e0e613e00a3fe3d8490ee5fcef128caea3b7cd00272431e2f06992` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` (o nombre equivalente).
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` se conserva como respaldo, pero no es esta línea.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -103,7 +103,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -163,12 +163,22 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 7. Prueba pegar desde el menú contextual de Termux y desde el portapapeles de Gboard (si Gboard envía `commitText`/`replaceText`): ambos deben pasar por bracketed paste y comportarse igual.
 8. Prueba pegar texto corto de 1-2 líneas (no compacto) y con CRLF: debe insertar saltos sin enviar el prompt ni corromper el espejo.
 
-### 6.5 Renderizado de fotos / Kitty
+### 6.5 Renderizado de fotos / Kitty y primera carga
 
-- En una sesión con varias imágenes adjuntas o tool results con imágenes, comprobar que los thumbnails inline se dibujan correctamente y que hacer scroll con muchas fotos no bloquea la UI como ocurría con Sixel.
-- Abrir una imagen en el visor a pantalla completa (si la UI lo permite): debe renderizarse a resolución completa con Kitty (o Sixel/Kitty según el terminal).
-- Capturar pantalla antes/después de una sesión con muchas imágenes para comparar; `dumpsys gfxinfo com.termux` opcionalmente para ver jank/CPU.
-- Comprobar que los módulos del renderer nuevo no afectan al teclado: Gboard, pegar y teclas extra deben seguir funcionando.
+- En una sesión con varias imágenes adjuntas o tool results con imágenes, comprobar que los thumbnails inline se dibujan correctamente y que hacer scroll con muchas fotos no bloquea la UI.
+- **Primera carga simultánea**: abrir una sesión con un lote de varias imágenes nuevas a la vez; el scroll debe seguir siendo fluido mientras se transmiten y decodifican (la decodificación inicial va a workers y el parseo base64 es en bloque).
+- **Scroll y reaparición**: desplazarse por encima y debajo de imágenes ya vistas, cambiar entre buffers/sesiones y volver; las imágenes deben reaparecer desde caché sin parpadeo ni huecos.
+- **Celdas que se limpian**: OpenTUI escribe espacios/borra celdas después de colocar la imagen; verificar que la imagen no desaparece ni se pestañea (capa de placements anclada a filas) y que el texto bajo la imagen no queda corrupto.
+- **`DECSET 2026`**: con salida sincronizada activa, un frame Kitty partido en varios writes debe verse completo; si el cliente no envía reset, el timeout de 150 ms libera igualmente la pantalla.
+- Abrir una imagen en el visor a pantalla completa (si la UI lo permite): debe renderizarse a resolución completa con Kitty.
+- Capturar pantalla antes/después de una sesión con muchas imágenes para comparar; `dumpsys gfxinfo com.termux` y `dumpsys meminfo com.termux` opcionalmente para ver jank/CPU/memoria.
+- Comprobar que el renderer Kitty y las cachés no afectan al teclado: Gboard, pegar y teclas extra deben seguir funcionando.
+
+Mediciones de referencia de esta línea:
+
+- Captura real con 30 PNG 1920×1080 en 10 tandas de 3 (build `a833ed3`, antes del fast path base64): 1560 frames, 31 janky (1,99 %), legacy 114 (7,31 %), p50 6 ms, p90 9 ms, p95 10 ms, p99 14 ms, GPU p50 2 ms/p99 4 ms, `High input latency` 1122, PSS ~126 MB, sin crashes.
+- Benchmark JVM de decodificación base64 (`714e216f`): 2 097 152 caracteres → 51,2 ms por carácter frente a 2,5 ms en bloque (~20×).
+- Confirmación del usuario tras `714e216f`: la primera carga de varias imágenes y el scroll mejoraron significativamente.
 
 ### 6.6 Menús, picker y sesiones
 

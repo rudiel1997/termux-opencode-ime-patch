@@ -1,0 +1,3680 @@
+diff --git a/terminal-emulator/src/main/java/com/termux/terminal/KittyImage.java b/terminal-emulator/src/main/java/com/termux/terminal/KittyImage.java
+new file mode 100644
+index 00000000..38f3f111
+--- /dev/null
++++ b/terminal-emulator/src/main/java/com/termux/terminal/KittyImage.java
+@@ -0,0 +1,991 @@
++package com.termux.terminal;
++
++import java.util.Arrays;
++
++/**
++ * A kitty graphics protocol image received via an `APC _G` command.
++ *
++ * The command is in the format `APC _ G <control data> [; <payload>] ST`, where `control data` is a
++ * comma separated list of `<key>=<value>` pairs with single character keys, and `payload` is the
++ * `base64` encoded image data.
++ *
++ * Only a minimal subset of the protocol is supported, check
++ * {@link TerminalEmulator#doApcKittyGraphics(KittyImage)} for details of what is supported and what
++ * is not.
++ *
++ * A single image may be transmitted with multiple commands by setting the `m` key to `1` for all
++ * commands except the last one, in which case the same {@link KittyImage} instance is kept by
++ * {@link TerminalEmulator} until the final command is received.
++ *
++ * The `base64` payload is not collected as text. Each character of it is decoded by
++ * {@link #readImageChar(char)} as it is received and the bytes are accumulated in
++ * {@link #mImageData}, since a `char` is stored on 2 bytes and `base64` requires 4 characters for
++ * every 3 bytes, so collecting the payload as text would require `2.66` times as much memory as the
++ * image data itself. The payload of a command does not have to be a multiple of the 4 characters
++ * that decode to 3 bytes, so the bits that do not complete a byte are carried over to the next
++ * command of the image in {@link #mBase64Buffer} and {@link #mBase64BufferBits}. The combined
++ * length of the image data of all the commands for a single image is bound by
++ * {@link #IMAGE_DATA__MAX_LENGTH}.
++ *
++ * - https://sw.kovidgoyal.net/kitty/graphics-protocol/
++ */
++public class KittyImage {
++
++    public static final String LOG_TAG = "KittyImage";
++
++
++
++    /** The {@link Enum} that defines {@link KittyImage} state. */
++    public enum ImageState {
++
++        INIT("init", 0),
++        ARGUMENTS_READ("arguments_read", 1),
++        IMAGE_READING("image_reading", 2),
++        IMAGE_READ("image_read", 3),
++        IMAGE_DECODED("image_decoded", 4),
++        FAILED("failed", 5);
++
++        private final String name;
++        private final int value;
++
++        ImageState(final String name, final int value) {
++            this.name = name;
++            this.value = value;
++        }
++
++        public String getName() {
++            return name;
++        }
++
++        public int getValue() {
++            return value;
++        }
++
++    }
++
++
++
++    /* The supported actions for the `a` key. */
++
++    /** `a=t` - Transmit the image data and store it for the image id passed with the `i` key. */
++    public static final char ACTION__TRANSMIT = 't';
++    /** `a=T` - Like {@link #ACTION__TRANSMIT}, but also display the image at the cursor position. */
++    public static final char ACTION__TRANSMIT_AND_DISPLAY = 'T';
++    /** `a=p` - Display an image that was already transmitted for the image id passed with the `i` key. */
++    public static final char ACTION__PUT = 'p';
++    /** `a=q` - Query the terminal for kitty graphics protocol support without storing anything. */
++    public static final char ACTION__QUERY = 'q';
++    /** `a=d` - Delete image placements as per the {@link #mDeleteMode} passed with the `d` key. */
++    public static final char ACTION__DELETE = 'd';
++
++    /** The default action if the `a` key is not passed. */
++    public static final char ACTION__DEFAULT = ACTION__TRANSMIT;
++
++
++    /* The delete modes for the `d` key of an {@link #ACTION__DELETE} command. */
++
++    /** The `d` key was not passed, which is equivalent to `d=a`. */
++    public static final char DELETE_MODE__NONE = 0;
++    /** `d=a` - Delete all placements. The uppercase `d=A` also frees the image data. */
++    public static final char DELETE_MODE__ALL = 'a';
++    public static final char DELETE_MODE__ALL_AND_FREE_DATA = 'A';
++    /**
++     * `d=i` - Delete the placements of the image id passed with the `i` key, and only the placement
++     * for the placement id passed with the `p` key if it is passed. The uppercase `d=I` also frees
++     * the image data.
++     */
++    public static final char DELETE_MODE__ID = 'i';
++    public static final char DELETE_MODE__ID_AND_FREE_DATA = 'I';
++
++
++    /* The transmission mediums for the `t` key. */
++
++    /** `t=d` - The image data is passed directly in the `base64` encoded command payload. */
++    public static final char MEDIUM__DIRECT = 'd';
++
++    /** The default transmission medium if the `t` key is not passed. */
++    public static final char MEDIUM__DEFAULT = MEDIUM__DIRECT;
++
++
++    /* The image formats for the `f` key. */
++
++    /** `f=24` - Raw `RGB` pixel data. */
++    public static final int FORMAT__RGB = 24;
++    /** `f=32` - Raw `RGBA` pixel data. */
++    public static final int FORMAT__RGBA = 32;
++    /** `f=100` - `PNG` image data. */
++    public static final int FORMAT__PNG = 100;
++
++    /** The default image format if the `f` key is not passed as per the protocol. */
++    public static final int FORMAT__DEFAULT = FORMAT__RGBA;
++
++
++    /* The quiet levels for the `q` key. */
++
++    /** `q=0` - Send both success and error responses. */
++    public static final int QUIET__NONE = 0;
++    /** `q=1` - Suppress success responses. */
++    public static final int QUIET__SUCCESS = 1;
++    /** `q=2` - Suppress both success and error responses. */
++    public static final int QUIET__ALL = 2;
++
++
++    /* The error codes sent in error responses. */
++
++    /** The control data of the command was malformed or out of range. */
++    public static final String ERROR__EINVAL = "EINVAL";
++    /** The command requires a feature of the protocol that is not supported. */
++    public static final String ERROR__ENOTSUP = "ENOTSUP";
++    /** No image data has been transmitted for the image id passed with the `i` key. */
++    public static final String ERROR__ENOENT = "ENOENT";
++    /** The `base64` encoded payload of the command could not be decoded. */
++    public static final String ERROR__EBADDATA = "EBADDATA";
++    /** The image data could not be decoded into a bitmap for display. */
++    public static final String ERROR__EBADPNG = "EBADPNG";
++    /** The image data exceeded the size limits of the terminal. */
++    public static final String ERROR__ENOSPC = "ENOSPC";
++
++
++    /** The image id value for the `i` key if it was not passed. Image id `0` is not valid. */
++    public static final long IMAGE_ID__NONE = 0;
++
++    /** The max value for the `i` key, since image ids are 32-bit unsigned integers. */
++    public static final long IMAGE_ID__MAX = 4294967295L;
++
++    /** The placement id value for the `p` key if it was not passed. Placement id `0` is not valid. */
++    public static final long PLACEMENT_ID__NONE = 0;
++
++    /** The max value for the `p` key, since placement ids are 32-bit unsigned integers. */
++    public static final long PLACEMENT_ID__MAX = 4294967295L;
++
++    /**
++     * The max value for the `c` and `r` keys. The x and y coordinates of a bitmap cell are stored
++     * in 12 bits each by {@link TextStyle#encodeTerminalBitmap(int, int, int)}.
++     */
++    public static final int PLACEMENT_CELLS__MAX = 4095;
++
++    /**
++     * The max value for the `s` and `v` keys, which is the max dimension of a bitmap supported by
++     * skia. Check {@link TerminalBitmap#MAX_BITMAP_SIZE} for more info.
++     */
++    public static final int PIXEL_DIMENSION__MAX = 32766;
++
++    /**
++     * The max length in bytes of the image data of a single image after it has been decoded from
++     * `base64`, which for the raw {@link #FORMAT__RGB} and {@link #FORMAT__RGBA} formats is
++     * `<pixel width> * <pixel height> * <bytes per pixel>`.
++     *
++     * The limit is derived from {@link TerminalBitmap#MAX_BITMAP_SIZE}, which is the max size of the
++     * pixels of a bitmap the terminal can actually draw, since accepting image data that is larger
++     * than that would only waste memory on an image that cannot be displayed, while accepting less
++     * would reject images that could have been displayed.
++     *
++     * A bitmap stores each pixel on 4 bytes as {@link android.graphics.Bitmap.Config#ARGB_8888}, so
++     * the max number of pixels is `MAX_BITMAP_SIZE / 4`, and the raw {@link #FORMAT__RGBA} format
++     * transmits the same 4 bytes per pixel, which makes the max image data length
++     * `(MAX_BITMAP_SIZE / 4) * 4`, so equal to `MAX_BITMAP_SIZE` itself. The raw
++     * {@link #FORMAT__RGB} format transmits only 3 bytes per pixel, so its data will be under this
++     * limit before its bitmap reaches `MAX_BITMAP_SIZE`, which is checked separately while creating
++     * the bitmap. The `PNG` format is compressed, so its data is far under this limit in practice.
++     */
++    public static final int IMAGE_DATA__MAX_LENGTH = TerminalBitmap.MAX_BITMAP_SIZE;
++
++    /** The initial capacity for {@link #mImageData}. */
++    private static final int IMAGE_DATA__INITIAL_CAPACITY = 4096;
++
++
++
++    private static final int BASE64__INVALID = -1;
++
++    /** The max number of `=` padding characters a `base64` encoded string can end with. */
++    private static final int BASE64__MAX_PADDING = 2;
++
++    private static final int[] BASE64__DECODE_TABLE = createBase64DecodeTable();
++
++
++
++    protected final TerminalSessionClient mClient;
++
++    /** The action passed with the `a` key. */
++    protected char mAction = ACTION__DEFAULT;
++    /** Whether the `a` key was passed. A continuation chunk of an image does not pass it. */
++    protected boolean mHasAction = false;
++
++    /** The delete mode passed with the `d` key. */
++    protected char mDeleteMode = DELETE_MODE__NONE;
++
++    /** The transmission medium passed with the `t` key. */
++    protected char mMedium = MEDIUM__DEFAULT;
++
++    /** The image format passed with the `f` key. */
++    protected int mFormat = FORMAT__DEFAULT;
++
++    /** The image id passed with the `i` key. */
++    protected long mImageId = IMAGE_ID__NONE;
++
++    /** The placement id passed with the `p` key. */
++    protected long mPlacementId = PLACEMENT_ID__NONE;
++
++    /** Whether more chunks of the image will follow as per the `m` key. */
++    protected boolean mMoreChunks = false;
++
++    /** The quiet level passed with the `q` key. */
++    protected int mQuiet = QUIET__NONE;
++    /** Whether the `q` key was passed. */
++    protected boolean mHasQuiet = false;
++
++    /** The number of columns and rows to display the image in as passed with the `c` and `r` keys. */
++    protected int mColumns = -1;
++    protected int mRows = -1;
++
++    /**
++     * The width and height in pixels of the image data as passed with the `s` and `v` keys, which
++     * are required for the raw {@link #FORMAT__RGB} and {@link #FORMAT__RGBA} formats.
++     */
++    protected int mPixelWidth = -1;
++    protected int mPixelHeight = -1;
++
++    /**
++     * The source rectangle of the transmitted image to display as passed with the `x`, `y`, `w` and
++     * `h` keys, where `x` and `y` are the top left corner in pixels and `w` and `h` are the size in
++     * pixels. The `x` and `y` keys default to `0` and the `w` and `h` keys default to the rest of
++     * the image after the offset, so `-1` means that they were not passed.
++     */
++    protected int mSourceX = 0;
++    protected int mSourceY = 0;
++    protected int mSourceWidth = -1;
++    protected int mSourceHeight = -1;
++
++    /** Whether the cursor must not be moved after displaying the image as per the `C` key. */
++    protected boolean mDoNotMoveCursor = false;
++
++    /** The error code and message to send in an error response if the command failed. */
++    protected String mErrorCode;
++    protected String mErrorMessage;
++
++    /**
++     * The image data decoded from the `base64` payload of all the chunks of the image received so
++     * far, which may be longer than {@link #mImageDataLength} since it is grown in advance.
++     *
++     * The payload of each chunk is decoded as it is received instead of the `base64` data of all the
++     * chunks being collected first and decoded at the end, since a `char` is stored on 2 bytes and
++     * `base64` requires 4 characters for every 3 bytes, so collecting it would require `2.66` times
++     * as much memory as the image data itself.
++     */
++    protected byte[] mImageData;
++
++    /** The number of bytes of {@link #mImageData} that have been decoded. */
++    protected int mImageDataLength;
++
++    /**
++     * The exact length in bytes the image data must have, which is only known in advance for the raw
++     * formats, otherwise `0`. It is used to allocate {@link #mImageData} exactly once and to reject
++     * a client that sends more data than it declared before the memory for it is allocated.
++     */
++    protected int mImageDataExpectedLength;
++
++    /**
++     * The bits of the `base64` payload that did not complete a byte yet, which are carried over to
++     * the next chunk of the image since the payload of a chunk does not have to be a multiple of the
++     * 4 characters that decode to 3 bytes.
++     */
++    protected int mBase64Buffer;
++    protected int mBase64BufferBits;
++
++    /** The number of `=` padding characters received at the end of the `base64` payload. */
++    protected int mBase64Padding;
++
++    /** The total number of `base64` payload characters received, including the padding. */
++    protected int mBase64Length;
++
++    /** The current state of the {@link ImageState}. */
++    protected ImageState mCurrentState = ImageState.INIT;
++    /** The previous state of the {@link ImageState}. */
++    protected ImageState mPreviousState = ImageState.INIT;
++
++
++
++    protected KittyImage(TerminalSessionClient client) {
++        mClient = client;
++    }
++
++
++
++    public char getAction() {
++        return mAction;
++    }
++
++    public boolean hasAction() {
++        return mHasAction;
++    }
++
++
++    public char getDeleteMode() {
++        return mDeleteMode;
++    }
++
++
++    public int getFormat() {
++        return mFormat;
++    }
++
++    /** Whether the image data is raw pixel data instead of an encoded image like `PNG`. */
++    public boolean isRawFormat() {
++        return mFormat == FORMAT__RGB || mFormat == FORMAT__RGBA;
++    }
++
++    /** Get the number of bytes each pixel of raw pixel data is stored on, or `0` for other formats. */
++    public static int getBytesPerPixel(int format) {
++        switch (format) {
++            case FORMAT__RGB: return 3;
++            case FORMAT__RGBA: return 4;
++            default: return 0;
++        }
++    }
++
++
++    public long getImageId() {
++        return mImageId;
++    }
++
++    public long getPlacementId() {
++        return mPlacementId;
++    }
++
++
++    public boolean hasMoreChunks() {
++        return mMoreChunks;
++    }
++
++
++    public int getQuiet() {
++        return mQuiet;
++    }
++
++
++    /**
++     * Get the width in pixels to display the image in, or `-1` if the `c` key was not passed, in
++     * which case the native width of the image is used.
++     */
++    public int getWidthPixels(int cellWidthPixels) {
++        return mColumns > 0 ? mColumns * cellWidthPixels : -1;
++    }
++
++    /**
++     * Get the height in pixels to display the image in, or `-1` if the `r` key was not passed, in
++     * which case the native height of the image is used.
++     */
++    public int getHeightPixels(int cellHeightPixels) {
++        return mRows > 0 ? mRows * cellHeightPixels : -1;
++    }
++
++    /**
++     * Whether the aspect ratio of the image should be preserved. If both the `c` and `r` keys are
++     * passed, then the image is scaled to exactly fill the requested cells as per the protocol.
++     */
++    public boolean shouldPreserveAspectRatio() {
++        return !(mColumns > 0 && mRows > 0);
++    }
++
++
++    public int getPixelWidth() {
++        return mPixelWidth;
++    }
++
++    public int getPixelHeight() {
++        return mPixelHeight;
++    }
++
++
++    public int getSourceX() {
++        return mSourceX;
++    }
++
++    public int getSourceY() {
++        return mSourceY;
++    }
++
++    public int getSourceWidth() {
++        return mSourceWidth;
++    }
++
++    public int getSourceHeight() {
++        return mSourceHeight;
++    }
++
++    /**
++     * Validate the source rectangle passed with the `x`, `y`, `w` and `h` keys against the pixel
++     * dimensions of the image it is for, so that a client that requests a rectangle outside the
++     * image is sent an error response instead of the request being silently clipped.
++     *
++     * The dimensions of an image are only known before it is decoded into a bitmap if the client
++     * passed the `s` and `v` keys when transmitting it, which is always required for the raw formats
++     * but is optional for `PNG`, so the source rectangle is validated against the actual dimensions
++     * of the bitmap again by
++     * {@link TerminalBitmap#buildForKittyImage(TerminalBuffer, int, int, byte[], int, int, int, int, int, int, int, int, int, int, int, int, boolean)}.
++     *
++     * @param imageWidth The width in pixels of the image, or a value `< 1` if it is not known.
++     * @param imageHeight The height in pixels of the image, or a value `< 1` if it is not known.
++     * @return Returns `true` if the source rectangle is valid, otherwise `false`, in which case
++     * {@link #getErrorCode()} will be set.
++     */
++    public synchronized boolean validateSourceRectangle(int imageWidth, int imageHeight) {
++        if (imageWidth < 1 || imageHeight < 1) return true;
++
++        if (mSourceX >= imageWidth) {
++            return setStateFailed(ERROR__EINVAL, "source rectangle x " + mSourceX +
++                " is outside image width " + imageWidth);
++        }
++
++        if (mSourceWidth > 0 && mSourceX + mSourceWidth > imageWidth) {
++            return setStateFailed(ERROR__EINVAL, "source rectangle x " + mSourceX +
++                " and width " + mSourceWidth + " exceed image width " + imageWidth);
++        }
++
++        if (mSourceY >= imageHeight) {
++            return setStateFailed(ERROR__EINVAL, "source rectangle y " + mSourceY +
++                " is outside image height " + imageHeight);
++        }
++
++        if (mSourceHeight > 0 && mSourceY + mSourceHeight > imageHeight) {
++            return setStateFailed(ERROR__EINVAL, "source rectangle y " + mSourceY +
++                " and height " + mSourceHeight + " exceed image height " + imageHeight);
++        }
++
++        return true;
++    }
++
++
++    /** Whether the cursor should be moved to after the image after displaying it. */
++    public boolean shouldMoveCursor() {
++        return !mDoNotMoveCursor;
++    }
++
++
++    public String getErrorCode() {
++        return mErrorCode;
++    }
++
++    public String getErrorMessage() {
++        return mErrorMessage;
++    }
++
++    public boolean isFailed() {
++        return mErrorCode != null;
++    }
++
++
++    /** Get the decoded image data, which is only valid after {@link #finishImage()} succeeded. */
++    public byte[] getDecodedImage() {
++        return mImageData;
++    }
++
++
++    protected synchronized boolean setState(ImageState newState) {
++        // The `ImageState.FAILED` state can always be set, since a command can fail after its image
++        // data was decoded successfully, like if it requests a source rectangle that is outside the
++        // image or if the bitmap for it cannot be created.
++        // Any other state transition cannot go back or change if already at `ImageState.IMAGE_DECODED`
++        if (newState != ImageState.FAILED &&
++            (newState.getValue() < mCurrentState.getValue() || mCurrentState == ImageState.IMAGE_DECODED)) {
++            Logger.logError(mClient, LOG_TAG,
++                "Invalid image state transition from \"" + mCurrentState.getName() + "\" to " + "\"" + newState.getName() + "\"");
++            return false;
++        }
++
++        // The `ImageState.FAILED` can be set again, like to add more errors, but we don't update
++        // `mPreviousState` with the `mCurrentState` value if its at `ImageState.FAILED` to
++        // preserve the last valid state.
++        if (mCurrentState != ImageState.FAILED)
++            mPreviousState = mCurrentState;
++
++        mCurrentState = newState;
++        return true;
++    }
++
++
++    /**
++     * Set {@link ImageState#FAILED} state with the error code and message to send in the error
++     * response for the command.
++     *
++     * @return Returns `false` always so that callers can return the value directly.
++     */
++    protected synchronized boolean setStateFailed(String errorCode, String errorMessage) {
++        // Only keep the first error so that the error response is for the actual cause of failure.
++        if (mErrorCode == null) {
++            mErrorCode = errorCode;
++            mErrorMessage = errorMessage;
++        }
++
++        Logger.logError(mClient, LOG_TAG, "Kitty graphics command failed with " + errorCode + ": " + errorMessage);
++        setState(ImageState.FAILED);
++        return false;
++    }
++
++
++    protected synchronized boolean ensureState(ImageState expectedState, String functionName) {
++        if (mCurrentState != expectedState) {
++            Logger.logError(mClient, LOG_TAG,
++                "The current image state is \"" + mCurrentState.getName() + "\" but expected \"" + expectedState.getName() + "\"" +
++                    " while calling '" + functionName + "'");
++            return false;
++        }
++        return true;
++    }
++
++
++    /**
++     * Read the `<control data>` of an `APC _G <control data> [; <payload>] ST` command.
++     *
++     * All the control data is read even if a key is invalid, so that the `i` and `q` keys required
++     * to send the response for the command are read regardless of the order the keys are passed in.
++     *
++     * @param apcArgs The `APC` command arguments received, without the leading `ESC _`.
++     * @param index The index in `apcArgs` at which the control data starts.
++     * @return Returns the index at which the `base64` encoded payload starts, which will be equal
++     * to the length of `apcArgs` if the command has no payload, or `-1` if the control data was
++     * invalid, in which case {@link #getErrorCode()} will be set.
++     */
++    public synchronized int readControlData(StringBuilder apcArgs, int index) {
++        if (!ensureState(ImageState.INIT, "KittyImage.readControlData()")) {
++            return -1;
++        }
++
++        int argsLength = apcArgs.length();
++        int payloadIndex = argsLength;
++
++        while (index < argsLength) {
++            // End of control data, the rest of the command is the payload.
++            if (apcArgs.charAt(index) == ';') {
++                payloadIndex = index + 1;
++                break;
++            }
++
++            // All control data keys are a single character followed by a `=`.
++            char argKey = apcArgs.charAt(index);
++            if (index + 1 >= argsLength || apcArgs.charAt(index + 1) != '=') {
++                setStateFailed(ERROR__EINVAL, "malformed control data");
++
++                // Skip the malformed key so that the remaining keys are still read.
++                while (index < argsLength && apcArgs.charAt(index) != ',' && apcArgs.charAt(index) != ';') {
++                    index++;
++                }
++                if (index < argsLength && apcArgs.charAt(index) == ',') index++;
++                continue;
++            }
++
++            int valueStartIndex = index + 2;
++            int valueEndIndex = valueStartIndex;
++            while (valueEndIndex < argsLength) {
++                char ch = apcArgs.charAt(valueEndIndex);
++                if (ch == ',' || ch == ';') break;
++                valueEndIndex++;
++            }
++
++            readControlDataArg(argKey, apcArgs.substring(valueStartIndex, valueEndIndex));
++
++            index = valueEndIndex;
++            // Skip the `,` separator, the `;` is handled at the start of the loop.
++            if (index < argsLength && apcArgs.charAt(index) == ',') index++;
++        }
++
++        if (isFailed()) {
++            return -1;
++        }
++
++        setState(ImageState.ARGUMENTS_READ);
++
++        return payloadIndex;
++    }
++
++    /** Read a single `<key>=<value>` pair of the control data. */
++    private synchronized boolean readControlDataArg(char argKey, String argValue) {
++        switch (argKey) {
++            case 'a': // The action.
++                if (argValue.length() != 1) return setStateFailed(ERROR__EINVAL, "invalid action");
++                mAction = argValue.charAt(0);
++                mHasAction = true;
++                switch (mAction) {
++                    case ACTION__TRANSMIT:
++                    case ACTION__TRANSMIT_AND_DISPLAY:
++                    case ACTION__PUT:
++                    case ACTION__QUERY:
++                    case ACTION__DELETE:
++                        break;
++                    default:
++                        // The `a=f` (animation frame), `a=a` (animate) and `a=c` (compose) actions
++                        // are valid protocol actions, but are not supported.
++                        return setStateFailed(ERROR__ENOTSUP, "unsupported action");
++                }
++                break;
++            case 'd': // The delete mode.
++                if (argValue.length() != 1) return setStateFailed(ERROR__EINVAL, "invalid delete mode");
++                mDeleteMode = argValue.charAt(0);
++                break;
++            case 't': // The transmission medium.
++                if (argValue.length() != 1) return setStateFailed(ERROR__EINVAL, "invalid transmission medium");
++                mMedium = argValue.charAt(0);
++                if (mMedium != MEDIUM__DIRECT) {
++                    // Reading the image data from a file, a temporary file or shared memory is not
++                    // supported. Reading arbitrary files that the terminal has access to on behalf
++                    // of a client is a security concern.
++                    return setStateFailed(ERROR__ENOTSUP, "unsupported transmission medium");
++                }
++                break;
++            case 'o': // The compression.
++                if (argValue.length() != 1 || argValue.charAt(0) != 'z') {
++                    return setStateFailed(ERROR__EINVAL, "invalid compression");
++                }
++                return setStateFailed(ERROR__ENOTSUP, "unsupported compression");
++            case 'f': { // The image format.
++                long value = readNumberArg(argValue, 0, FORMAT__PNG);
++                if (value != FORMAT__RGB && value != FORMAT__RGBA && value != FORMAT__PNG) {
++                    return setStateFailed(ERROR__EINVAL, "invalid image format");
++                }
++                mFormat = (int) value;
++                break;
++            }
++            case 'i': { // The image id.
++                long value = readNumberArg(argValue, 1, IMAGE_ID__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid image id");
++                mImageId = value;
++                break;
++            }
++            case 'p': { // The placement id.
++                long value = readNumberArg(argValue, 1, PLACEMENT_ID__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid placement id");
++                mPlacementId = value;
++                break;
++            }
++            case 'm': { // Whether more chunks will follow.
++                long value = readNumberArg(argValue, 0, 1);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid chunk flag");
++                mMoreChunks = value == 1;
++                break;
++            }
++            case 'q': { // The quiet level.
++                long value = readNumberArg(argValue, 0, QUIET__ALL);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid quiet level");
++                mQuiet = (int) value;
++                mHasQuiet = true;
++                break;
++            }
++            case 'c': { // The number of columns to display the image in.
++                long value = readNumberArg(argValue, 0, PLACEMENT_CELLS__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid columns");
++                mColumns = (int) value;
++                break;
++            }
++            case 'r': { // The number of rows to display the image in.
++                long value = readNumberArg(argValue, 0, PLACEMENT_CELLS__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid rows");
++                mRows = (int) value;
++                break;
++            }
++            case 's': { // The width in pixels of the raw pixel data.
++                long value = readNumberArg(argValue, 0, PIXEL_DIMENSION__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid pixel width");
++                mPixelWidth = (int) value;
++                break;
++            }
++            case 'v': { // The height in pixels of the raw pixel data.
++                long value = readNumberArg(argValue, 0, PIXEL_DIMENSION__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid pixel height");
++                mPixelHeight = (int) value;
++                break;
++            }
++            case 'C': { // Whether to not move the cursor after displaying the image.
++                long value = readNumberArg(argValue, 0, 1);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid cursor movement policy");
++                mDoNotMoveCursor = value == 1;
++                break;
++            }
++            case 'x': { // The x coordinate in pixels of the source rectangle.
++                long value = readNumberArg(argValue, 0, PIXEL_DIMENSION__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid source rectangle x");
++                mSourceX = (int) value;
++                break;
++            }
++            case 'y': { // The y coordinate in pixels of the source rectangle.
++                long value = readNumberArg(argValue, 0, PIXEL_DIMENSION__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid source rectangle y");
++                mSourceY = (int) value;
++                break;
++            }
++            case 'w': { // The width in pixels of the source rectangle.
++                long value = readNumberArg(argValue, 1, PIXEL_DIMENSION__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid source rectangle width");
++                mSourceWidth = (int) value;
++                break;
++            }
++            case 'h': { // The height in pixels of the source rectangle.
++                long value = readNumberArg(argValue, 1, PIXEL_DIMENSION__MAX);
++                if (value < 0) return setStateFailed(ERROR__EINVAL, "invalid source rectangle height");
++                mSourceHeight = (int) value;
++                break;
++            }
++            default:
++                // The keys for unsupported features of the protocol are read but ignored, since a
++                // client is expected to pass them for images that can still be displayed. These are
++                // the `I` (image number), `z` (z-index) and `U` (unicode placeholder) keys, the `S`,
++                // `O`, `P` and `Q` keys for the transmission mediums and placement features that are
++                // not supported, and any key that is not part of the protocol at all.
++                // The `X` and `Y` keys, which offset the image by pixels inside the first cell it is
++                // displayed in, are also ignored, so an image will be aligned to the cell grid
++                // instead of being offset by up to one cell width and height.
++                // The values of the ignored keys are not validated since they are not used.
++                break;
++        }
++        return true;
++    }
++
++    /**
++     * Read an unsigned decimal control data value.
++     *
++     * @return Returns the value read, or `-1` if it was not a decimal number or was not within the
++     * `minValue` and `maxValue` range.
++     */
++    private static long readNumberArg(String argValue, long minValue, long maxValue) {
++        // A value of more than 10 digits cannot be a valid 32-bit unsigned integer, and the check
++        // also prevents an overflow of `value` below.
++        if (argValue.isEmpty() || argValue.length() > 10) return -1;
++
++        long value = 0;
++        for (int i = 0; i < argValue.length(); i++) {
++            char ch = argValue.charAt(i);
++            if (ch < '0' || ch > '9') return -1;
++            value = (value * 10) + (ch - '0');
++        }
++
++        return (value < minValue || value > maxValue) ? -1 : value;
++    }
++
++
++    /**
++     * Read the control data of a continuation chunk of the image being received by this instance.
++     * As per the protocol, a continuation chunk only passes the `m` and `q` keys, and all the other
++     * keys are inherited from the first chunk of the image.
++     *
++     * @param continuationChunk The {@link KittyImage} whose control data was read for the
++     *                          continuation chunk command.
++     */
++    public synchronized void readContinuationControlData(KittyImage continuationChunk) {
++        mMoreChunks = continuationChunk.hasMoreChunks();
++
++        // The quiet level of the first chunk of the image is kept if the continuation chunk did not
++        // pass the `q` key, so that a response is not sent for an image whose transmission was
++        // started with responses suppressed.
++        if (continuationChunk.mHasQuiet) {
++            mQuiet = continuationChunk.getQuiet();
++            mHasQuiet = true;
++        }
++    }
++
++
++    /**
++     * Start receiving the `base64` encoded `<payload>` of an `APC _G <control data> ; <payload> ST`
++     * command, which is decoded by {@link #readImageChar(char)} as it is received instead of being
++     * collected first, so that the size of the payload of a single command is not limited.
++     *
++     * @return Returns `true` if the payload can be received, otherwise `false`, in which case
++     * {@link #getErrorCode()} will be set.
++     */
++    public synchronized boolean startImage() {
++        if (mCurrentState != ImageState.IMAGE_READING &&
++            !ensureState(ImageState.ARGUMENTS_READ, "KittyImage.startImage()")) {
++            return false;
++        }
++
++        // The exact length of the image data is known in advance for the raw formats, so the limit
++        // can be checked before all of it has been received, and the buffer for it can be allocated
++        // exactly once with the required size instead of being grown as more chunks are received.
++        if (isRawFormat() && mImageData == null && mPixelWidth > 0 && mPixelHeight > 0) {
++            long imageDataLength = (long) mPixelWidth * mPixelHeight * getBytesPerPixel(mFormat);
++            if (imageDataLength > IMAGE_DATA__MAX_LENGTH) {
++                return setStateFailed(ERROR__ENOSPC, "image data exceeds max length " + IMAGE_DATA__MAX_LENGTH);
++            }
++
++            mImageDataExpectedLength = (int) imageDataLength;
++            if (!ensureImageDataCapacity(mImageDataExpectedLength)) return false;
++        }
++
++        // An empty payload can be received as well, so the state is changed even if no character of
++        // the payload is received at all.
++        setState(ImageState.IMAGE_READING);
++
++        return true;
++    }
++
++    /**
++     * Decode a single `base64` character of the payload of the current chunk of the image.
++     *
++     * The payload of a chunk does not have to be a multiple of the 4 `base64` characters that decode
++     * to 3 bytes, so the bits that do not complete a byte are carried over to the next chunk.
++     *
++     * @return Returns `true` if the character was decoded, otherwise `false`, in which case
++     * {@link #getErrorCode()} will be set. The remaining characters of the payload must still be
++     * passed to this method so that they are not printed on the terminal as text, and they will be
++     * discarded.
++     */
++    public synchronized boolean readImageChar(char ch) {
++        // The rest of the payload is discarded once the command has failed.
++        if (isFailed()) return false;
++
++        if (ch == '=') {
++            // The padding is only valid at the very end of the `base64` data, so it can only be
++            // received in the final chunk of the image.
++            if (mMoreChunks) {
++                return setStateFailed(ERROR__EBADDATA, "base64 padding in a chunk that is not the final chunk");
++            }
++
++            mBase64Padding++;
++            mBase64Length++;
++            return true;
++        }
++
++        if (mBase64Padding > 0) {
++            return setStateFailed(ERROR__EBADDATA, "base64 data after the padding");
++        }
++
++        int value = (ch < 128) ? BASE64__DECODE_TABLE[ch] : BASE64__INVALID;
++        if (value < 0) {
++            return setStateFailed(ERROR__EBADDATA, "invalid base64 image data");
++        }
++
++        mBase64Length++;
++        mBase64Buffer = (mBase64Buffer << 6) | value;
++        mBase64BufferBits += 6;
++
++        if (mBase64BufferBits >= 8) {
++            mBase64BufferBits -= 8;
++
++            // A client that sends more data than the dimensions it declared is rejected before the
++            // memory for the extra data is allocated.
++            if (mImageDataExpectedLength > 0 && mImageDataLength >= mImageDataExpectedLength) {
++                return setStateFailed(ERROR__EINVAL, "image data exceeds the " + mImageDataExpectedLength +
++                    " bytes required for pixel dimensions " + mPixelWidth + "x" + mPixelHeight);
++            }
++
++            if (mImageData == null || mImageDataLength >= mImageData.length) {
++                if (!ensureImageDataCapacity(mImageDataLength + 1)) return false;
++            }
++
++            mImageData[mImageDataLength++] = (byte) (mBase64Buffer >>> mBase64BufferBits);
++        }
++
++        return true;
++    }
++
++    /**
++     * Ensure {@link #mImageData} can hold `capacity` bytes.
++     *
++     * @return Returns `true` if the buffer can hold `capacity` bytes, otherwise `false`, in which
++     * case {@link #getErrorCode()} will be set.
++     */
++    private synchronized boolean ensureImageDataCapacity(int capacity) {
++        if (capacity > IMAGE_DATA__MAX_LENGTH) {
++            return setStateFailed(ERROR__ENOSPC, "image data exceeds max length " + IMAGE_DATA__MAX_LENGTH);
++        }
++
++        if (mImageData != null && mImageData.length >= capacity) return true;
++
++        // The buffer is grown by doubling its size so that it is not reallocated and copied for
++        // every chunk received, since the total length of the image data of a compressed image
++        // format is not known in advance.
++        long newCapacity = Math.max(capacity, IMAGE_DATA__INITIAL_CAPACITY);
++        if (mImageData != null) {
++            newCapacity = Math.max(newCapacity, Math.min((long) mImageData.length * 2, IMAGE_DATA__MAX_LENGTH));
++        }
++
++        try {
++            // Allocating the new array and copying the old one into it can cause an OOM.
++            mImageData = (mImageData == null) ? new byte[(int) newCapacity] : Arrays.copyOf(mImageData, (int) newCapacity);
++        } catch (Throwable t) {
++            if (t instanceof OutOfMemoryError) System.gc();
++            return setStateFailed(ERROR__ENOSPC, "allocating " + newCapacity + " bytes for image data failed: " + t.getMessage());
++        }
++
++        return true;
++    }
++
++
++    /**
++     * Finish decoding the image data received for all the chunks of the image and validate it
++     * against the image format and dimensions passed in the control data.
++     *
++     * @return Returns `true` if the image data is valid, otherwise `false`, in which case
++     * {@link #getErrorCode()} will be set.
++     */
++    public synchronized boolean finishImage() {
++        if (!ensureState(ImageState.IMAGE_READING, "KittyImage.finishImage()")) {
++            return setStateFailed(ERROR__EBADDATA, "incomplete image data");
++        }
++
++        setState(ImageState.IMAGE_READ);
++
++        // A single remaining `base64` character only holds 6 bits and cannot encode a byte.
++        if (mBase64BufferBits == 6) {
++            return setStateFailed(ERROR__EBADDATA, "invalid base64 image data");
++        }
++
++        // The padding does not add any bits, so it is not required to decode the data, but if it is
++        // present, then there can be at most two padding characters and the total number of
++        // characters must be a multiple of four.
++        if (mBase64Padding > 0 && (mBase64Padding > BASE64__MAX_PADDING || (mBase64Length % 4) != 0)) {
++            return setStateFailed(ERROR__EBADDATA, "invalid base64 image data");
++        }
++
++        if (mImageDataLength < 1) {
++            mImageData = null;
++            return setStateFailed(ERROR__EBADDATA, "empty image data");
++        }
++
++        // The pixel dimensions of raw image data are not part of the data itself, so they must be
++        // passed with the `s` and `v` keys and must match the length of the data exactly.
++        if (isRawFormat()) {
++            if (mPixelWidth < 1 || mPixelHeight < 1) {
++                int imageDataLength = mImageDataLength;
++                mImageData = null;
++                return setStateFailed(ERROR__EINVAL, "missing pixel dimensions for" +
++                    " image data of length " + imageDataLength);
++            }
++
++            if (mImageDataLength != mImageDataExpectedLength) {
++                int imageDataLength = mImageDataLength;
++                mImageData = null;
++                return setStateFailed(ERROR__EINVAL, "image data of length " + imageDataLength +
++                    " does not match the " + mImageDataExpectedLength + " bytes required for" +
++                    " pixel dimensions " + mPixelWidth + "x" + mPixelHeight);
++            }
++        }
++
++        // The buffer is grown in advance, so the extra bytes at its end must be released. This never
++        // creates a copy of the image data of a raw format image, since its buffer was allocated with
++        // the exact length required.
++        if (mImageData.length != mImageDataLength) {
++            try {
++                mImageData = Arrays.copyOf(mImageData, mImageDataLength);
++            } catch (Throwable t) {
++                if (t instanceof OutOfMemoryError) System.gc();
++                return setStateFailed(ERROR__ENOSPC, "trimming image data to" +
++                    " length " + mImageDataLength + " failed: " + t.getMessage());
++            }
++        }
++
++        setState(ImageState.IMAGE_DECODED);
++        return true;
++    }
++
++
++    private static int[] createBase64DecodeTable() {
++        int[] table = new int[128];
++        Arrays.fill(table, BASE64__INVALID);
++
++        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++        for (int i = 0; i < alphabet.length(); i++) {
++            table[alphabet.charAt(i)] = i;
++        }
++        return table;
++    }
++
++}
+diff --git a/terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java b/terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java
+index 2883267b..d8b8349b 100644
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java
+@@ -12,7 +12,9 @@ import android.os.Build;
+ 
+ import com.termux.terminal.image.format.tiff.TiffImage;
+ 
++import java.util.HashSet;
+ import java.util.Properties;
++import java.util.Set;
+ 
+ /**
+  * A terminal bitmap for images.
+@@ -141,6 +143,25 @@ public class TerminalBitmap {
+ 
+     protected int[] mCursorDelta;
+ 
++    /**
++     * Whether this bitmap is a placement of a kitty graphics image, in which case
++     * {@link #mKittyImageId} and {@link #mKittyPlacementId} define which placement it is of which
++     * image, although both may be unset if the client did not pass the `i` and `p` keys.
++     *
++     * The association is stored in the {@link TerminalBitmap} itself instead of a separate registry
++     * so that it does not need to be kept in sync when bitmaps are removed by
++     * {@link TerminalBuffer#doTerminalBitmapsGC(int)} and
++     * {@link TerminalBuffer#removeScrolledOutTerminalBitmaps(int)}, since bitmap numbers are reused
++     * for new bitmaps.
++     */
++    protected boolean mIsKittyImage;
++
++    /** The kitty graphics image id this bitmap is a placement of, if {@link #mIsKittyImage}. */
++    protected long mKittyImageId = KittyImage.IMAGE_ID__NONE;
++
++    /** The kitty graphics placement id of this bitmap, if {@link #mIsKittyImage}. */
++    protected long mKittyPlacementId = KittyImage.PLACEMENT_ID__NONE;
++
+ 
+     protected TerminalBitmap(TerminalSessionClient client, int bitmapNum, Bitmap bitmap,
+                              int cellWidth, int cellHeight,
+@@ -220,27 +241,21 @@ public class TerminalBitmap {
+ 
+                 imageHeight = options.outHeight;
+                 imageWidth = options.outWidth;
+-                if (shouldPreserveAspectRatio) {
+-                    double wFactor = 9999.0;
+-                    double hFactor = 9999.0;
+-                    if (width > 0) {
+-                        wFactor = (double) width / imageWidth;
+-                    }
+-                    if (height > 0) {
+-                        hFactor = (double) height / imageHeight;
+-                    }
+-                    double factor = Math.min(wFactor, hFactor);
+-                    newWidth = (int) (factor * imageWidth);
+-                    newHeight = (int) (factor * imageHeight);
+-                } else {
+-                    if (height <= 0) {
+-                        newHeight = imageHeight;
+-                    }
+-                    if (width <= 0) {
+-                        newWidth = imageWidth;
+-                    }
++                if (imageWidth < 1 || imageHeight < 1) {
++                    // The image dimensions are not known if the image data could not be decoded.
++                    // Bailing out early is required since a `0` dimension would otherwise result in
++                    // a division by `0` while calculating the factors below and in the `scaleFactor`
++                    // loop below never terminating.
++                    Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                        "Create terminal bitmap " + bitmapNum + " from image byte array failed:" +
++                            " Decoded bitmap bounds " + imageWidth + "x" + imageHeight + " are not valid");
++                    return null;
+                 }
+ 
++                int[] newSize = getScaledImageSize(imageWidth, imageHeight, width, height, shouldPreserveAspectRatio);
++                newWidth = newSize[0];
++                newHeight = newSize[1];
++
+                 int scaleFactor = 1;
+                 while (imageHeight >= 2 * newHeight * scaleFactor && imageWidth >= 2 * newWidth * scaleFactor) {
+                     scaleFactor = scaleFactor * 2;
+@@ -346,6 +361,319 @@ public class TerminalBitmap {
+     }
+ 
+ 
++    /**
++     * Build a {@link TerminalBitmap} for a placement of a kitty graphics image.
++     *
++     * The kitty graphics protocol has its own image formats and allows a source rectangle of the
++     * image to be displayed instead of the entire image, so
++     * {@link #build(TerminalBuffer, int, byte[], int, int, int, int, int, int, boolean)} used for
++     * iTerm images cannot be used. The source rectangle must be cropped before the image is scaled
++     * to the cells it is to be displayed in, otherwise the wrong part of the image would be scaled.
++     *
++     * Note that unlike the iTerm image path, a `PNG` is decoded at its full size instead of being
++     * subsampled while decoding, since the source rectangle coordinates are in the coordinate space
++     * of the full size image. The size of the bitmap that would be created is checked against
++     * {@link #MAX_BITMAP_SIZE} before decoding instead.
++     *
++     * @param format The kitty graphics image format, check {@link KittyImage#FORMAT__PNG} and
++     *               {@link KittyImage#isRawFormat()} for more info.
++     * @param image The image data, which is the raw pixel data for the raw formats, in which case
++     *              its length must be `pixelWidth * pixelHeight * <bytes per pixel>`.
++     * @param pixelWidth The width in pixels of the image data, required for the raw formats.
++     * @param pixelHeight The height in pixels of the image data, required for the raw formats.
++     * @param sourceX The x coordinate in pixels of the source rectangle of the image to display.
++     * @param sourceY The y coordinate in pixels of the source rectangle of the image to display.
++     * @param sourceWidth The width in pixels of the source rectangle, or a value `< 1` for the rest
++     *                    of the image after `sourceX`.
++     * @param sourceHeight The height in pixels of the source rectangle, or a value `< 1` for the
++     *                     rest of the image after `sourceY`.
++     */
++    public static TerminalBitmap buildForKittyImage(TerminalBuffer terminalBuffer, int bitmapNum,
++                                                    int format, byte[] image,
++                                                    int pixelWidth, int pixelHeight,
++                                                    int sourceX, int sourceY,
++                                                    int sourceWidth, int sourceHeight,
++                                                    int x, int y, int cellWidth, int cellHeight,
++                                                    int width, int height, boolean shouldPreserveAspectRatio) {
++        try {
++            if (image == null) {
++                Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                    "Create terminal bitmap " + bitmapNum + " for kitty image failed: Image data not set");
++                return null;
++            }
++
++            // A `PNG` can only be subsampled while decoding it if the entire image is displayed,
++            // since the source rectangle coordinates are in the coordinate space of the full size
++            // image, so subsampling would crop the wrong region of a smaller image.
++            boolean hasSourceRectangle = sourceX > 0 || sourceY > 0 || sourceWidth > 0 || sourceHeight > 0;
++
++            Bitmap newBitmap;
++            if (format == KittyImage.FORMAT__PNG) {
++                newBitmap = createBitmapFromPng(terminalBuffer.getClient(), bitmapNum, image,
++                    !hasSourceRectangle, width, height, shouldPreserveAspectRatio);
++            } else {
++                newBitmap = createBitmapFromRawPixels(terminalBuffer.getClient(), bitmapNum, image,
++                    KittyImage.getBytesPerPixel(format), pixelWidth, pixelHeight);
++            }
++
++            if (newBitmap == null) {
++                Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                    "Create terminal bitmap " + bitmapNum + " for kitty image failed: New bitmap not set");
++                return null;
++            }
++
++            newBitmap = cropBitmapToSourceRectangle(terminalBuffer.getClient(), bitmapNum, newBitmap,
++                sourceX, sourceY, sourceWidth, sourceHeight);
++            if (newBitmap == null) {
++                return null;
++            }
++
++            int bitmapWidth = newBitmap.getWidth();
++            int bitmapHeight = newBitmap.getHeight();
++            if (bitmapWidth < 1 || bitmapHeight < 1) {
++                Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                    "Create terminal bitmap " + bitmapNum + " for kitty image failed:" +
++                        " The bitmap dimensions " + bitmapWidth + "x" + bitmapHeight + " are not valid");
++                return null;
++            }
++
++            if (height > 0 || width > 0) {
++                int[] newSize = getScaledImageSize(bitmapWidth, bitmapHeight, width, height, shouldPreserveAspectRatio);
++                if (newSize[0] < 1 || newSize[1] < 1) {
++                    Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                        "Create terminal bitmap " + bitmapNum + " for kitty image failed:" +
++                            " The scaled size " + newSize[0] + "x" + newSize[1] + " is not valid");
++                    return null;
++                }
++
++                if (newSize[0] != bitmapWidth || newSize[1] != bitmapHeight) {
++                    try {
++                        newBitmap = Bitmap.createScaledBitmap(newBitmap, newSize[0], newSize[1], true);
++                    } catch (Throwable t) {
++                        if (t instanceof OutOfMemoryError) System.gc();
++                        Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                            "Create terminal bitmap " + bitmapNum + " for kitty image failed:" +
++                                " Create scaled bitmap failed: " + t.getMessage());
++                        return null;
++                    }
++
++                    if (newBitmap == null) {
++                        Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                            "Create terminal bitmap " + bitmapNum + " for kitty image failed: Scaled bitmap not set");
++                        return null;
++                    }
++                }
++            }
++
++            newBitmap = resizeBitmapConstrained(LOG_TAG, "kitty image", terminalBuffer.getClient(), newBitmap,
++                newBitmap.getWidth(), newBitmap.getHeight(), cellWidth, cellHeight,
++                terminalBuffer.mColumns - x);
++            TerminalBitmap terminalBitmap = build(terminalBuffer, bitmapNum, newBitmap, x, y, cellWidth, cellHeight);
++            if (terminalBitmap == null) {
++                return terminalBitmap;
++            }
++
++            terminalBitmap.setCursorDelta(new int[] {
++                terminalBitmap.getScrollLines(),
++                (terminalBitmap.getBitmap().getWidth() + cellWidth - 1) / cellWidth});
++
++            return terminalBitmap;
++        } catch (Throwable t) {
++            if (t instanceof OutOfMemoryError) System.gc();
++            Logger.logError(terminalBuffer.getClient(), LOG_TAG,
++                "Create terminal bitmap " + bitmapNum + " for kitty image failed: " + t.getMessage());
++            return null;
++        }
++    }
++
++    /**
++     * Create a {@link Bitmap} from `PNG` image data of a kitty graphics image.
++     *
++     * @param canSubsample Whether the image may be subsampled while decoding it to save memory,
++     *                     which requires the entire image to be displayed, check
++     *                     {@link #buildForKittyImage(TerminalBuffer, int, int, byte[], int, int, int, int, int, int, int, int, int, int, int, int, boolean)}
++     *                     for more info.
++     * @param width The width in pixels the image is to be displayed in, or a value `< 1` if it is to
++     *              be displayed at its own size, in which case it cannot be subsampled.
++     * @param height The height in pixels the image is to be displayed in, or a value `< 1` if it is
++     *               to be displayed at its own size, in which case it cannot be subsampled.
++     */
++    private static Bitmap createBitmapFromPng(TerminalSessionClient client, int bitmapNum, byte[] image,
++                                              boolean canSubsample, int width, int height,
++                                              boolean shouldPreserveAspectRatio) {
++        try {
++            // Get image dimensions without creating a bitmap so that an image that is too large to
++            // be drawn is not decoded at all.
++            BitmapFactory.Options options = new BitmapFactory.Options();
++            options.inJustDecodeBounds = true;
++            BitmapFactory.decodeByteArray(image, 0, image.length, options);
++
++            int imageWidth = options.outWidth;
++            int imageHeight = options.outHeight;
++
++            if (imageWidth > 0 && imageHeight > 0) {
++                if (!isBitmapSizeValid(client, bitmapNum, imageWidth, imageHeight)) {
++                    return null;
++                }
++
++                if (canSubsample && (width > 0 || height > 0)) {
++                    int[] newSize = getScaledImageSize(imageWidth, imageHeight, width, height, shouldPreserveAspectRatio);
++                    if (newSize[0] > 0 && newSize[1] > 0) {
++                        int scaleFactor = 1;
++                        while (imageHeight >= 2 * newSize[1] * scaleFactor && imageWidth >= 2 * newSize[0] * scaleFactor) {
++                            scaleFactor = scaleFactor * 2;
++                        }
++
++                        if (scaleFactor > 1) {
++                            // Subsample the original image to get a smaller image to save memory.
++                            BitmapFactory.Options scaleOptions = new BitmapFactory.Options();
++                            scaleOptions.inSampleSize = scaleFactor;
++                            return BitmapFactory.decodeByteArray(image, 0, image.length, scaleOptions);
++                        }
++                    }
++                }
++            }
++
++            return BitmapFactory.decodeByteArray(image, 0, image.length);
++        } catch (Throwable t) {
++            if (t instanceof OutOfMemoryError) System.gc();
++            Logger.logError(client, LOG_TAG, "Create bitmap for" +
++                " terminal bitmap " + bitmapNum + " from png image data failed: " + t.getMessage());
++            return null;
++        }
++    }
++
++    /**
++     * Crop a {@link Bitmap} to the source rectangle of a kitty graphics placement.
++     *
++     * @return Returns the cropped bitmap, the original bitmap if the source rectangle covers the
++     * entire bitmap, or `null` if the source rectangle is not within the bounds of the bitmap.
++     */
++    private static Bitmap cropBitmapToSourceRectangle(TerminalSessionClient client, int bitmapNum, Bitmap bitmap,
++                                                      int sourceX, int sourceY, int sourceWidth, int sourceHeight) {
++        int bitmapWidth = bitmap.getWidth();
++        int bitmapHeight = bitmap.getHeight();
++
++        // The width and height default to the rest of the image after the x and y offset.
++        int width = (sourceWidth > 0) ? sourceWidth : bitmapWidth - sourceX;
++        int height = (sourceHeight > 0) ? sourceHeight : bitmapHeight - sourceY;
++
++        if (sourceX == 0 && sourceY == 0 && width == bitmapWidth && height == bitmapHeight) {
++            return bitmap;
++        }
++
++        if (sourceX < 0 || sourceY < 0 || width < 1 || height < 1 ||
++            sourceX + width > bitmapWidth || sourceY + height > bitmapHeight) {
++            Logger.logError(client, LOG_TAG, "Crop bitmap for" +
++                " terminal bitmap " + bitmapNum + " failed: The source rectangle" +
++                " " + sourceX + "," + sourceY + " " + width + "x" + height +
++                " is not within the bitmap dimensions " + bitmapWidth + "x" + bitmapHeight);
++            return null;
++        }
++
++        try {
++            return Bitmap.createBitmap(bitmap, sourceX, sourceY, width, height);
++        } catch (Throwable t) {
++            if (t instanceof OutOfMemoryError) System.gc();
++            Logger.logError(client, LOG_TAG, "Crop bitmap for" +
++                " terminal bitmap " + bitmapNum + " to source rectangle" +
++                " " + sourceX + "," + sourceY + " " + width + "x" + height + " failed: " + t.getMessage());
++            return null;
++        }
++    }
++
++    /** Whether a bitmap of the dimensions can be drawn as per {@link #MAX_BITMAP_SIZE}. */
++    private static boolean isBitmapSizeValid(TerminalSessionClient client, int bitmapNum, int bitmapWidth, int bitmapHeight) {
++        long bitmapSize = (long) bitmapWidth * bitmapHeight * 4;
++        if (bitmapSize > MAX_BITMAP_SIZE) {
++            Logger.logError(client, LOG_TAG,
++                "The bitmap for terminal bitmap " + bitmapNum + " with" +
++                    " dimensions " + bitmapWidth + "x" + bitmapHeight +
++                    " has size " + bitmapSize + " greater than max bitmap size " + MAX_BITMAP_SIZE);
++            return false;
++        }
++        return true;
++    }
++
++    /**
++     * Create an {@link Bitmap.Config#ARGB_8888} {@link Bitmap} from raw `RGB` or `RGBA` pixel data
++     * of a kitty graphics image. The alpha channel is expected to not be premultiplied.
++     */
++    private static Bitmap createBitmapFromRawPixels(TerminalSessionClient client, int bitmapNum, byte[] pixels,
++                                                    int bytesPerPixel, int pixelWidth, int pixelHeight) {
++        if (bytesPerPixel < 3 || pixelWidth < 1 || pixelHeight < 1 ||
++            pixels.length != pixelWidth * pixelHeight * bytesPerPixel) {
++            Logger.logError(client, LOG_TAG, "Create bitmap for" +
++                " terminal bitmap " + bitmapNum + " from raw pixels failed:" +
++                " Pixel data of length " + pixels.length +
++                " does not match dimensions " + pixelWidth + "x" + pixelHeight +
++                " with " + bytesPerPixel + " bytes per pixel");
++            return null;
++        }
++
++        if (!isBitmapSizeValid(client, bitmapNum, pixelWidth, pixelHeight)) {
++            return null;
++        }
++
++        try {
++            int[] colors = new int[pixelWidth * pixelHeight];
++            for (int i = 0; i < colors.length; i++) {
++                int offset = i * bytesPerPixel;
++                int red = pixels[offset] & 0xff;
++                int green = pixels[offset + 1] & 0xff;
++                int blue = pixels[offset + 2] & 0xff;
++                int alpha = (bytesPerPixel > 3) ? (pixels[offset + 3] & 0xff) : 0xff;
++                colors[i] = (alpha << 24) | (red << 16) | (green << 8) | blue;
++            }
++
++            return Bitmap.createBitmap(colors, pixelWidth, pixelHeight, Bitmap.Config.ARGB_8888);
++        } catch (Throwable t) {
++            if (t instanceof OutOfMemoryError) System.gc();
++            Logger.logError(client, LOG_TAG, "Create bitmap for" +
++                " terminal bitmap " + bitmapNum + " from raw pixels with" +
++                " dimensions " + pixelWidth + "x" + pixelHeight + " failed: " + t.getMessage());
++            return null;
++        }
++    }
++
++    /**
++     * Get the size to scale an image to so that it is displayed in the requested `width` and
++     * `height` in pixels, where a value `<= 0` means that the respective dimension of the image
++     * itself should be used.
++     *
++     * @return Returns an array with the new width as the first value and the new height as the
++     * second value.
++     */
++    private static int[] getScaledImageSize(int imageWidth, int imageHeight,
++                                            int width, int height, boolean shouldPreserveAspectRatio) {
++        int newWidth = width;
++        int newHeight = height;
++
++        if (shouldPreserveAspectRatio) {
++            double wFactor = 9999.0;
++            double hFactor = 9999.0;
++            if (width > 0) {
++                wFactor = (double) width / imageWidth;
++            }
++            if (height > 0) {
++                hFactor = (double) height / imageHeight;
++            }
++            double factor = Math.min(wFactor, hFactor);
++            newWidth = (int) (factor * imageWidth);
++            newHeight = (int) (factor * imageHeight);
++        } else {
++            if (height <= 0) {
++                newHeight = imageHeight;
++            }
++            if (width <= 0) {
++                newWidth = imageWidth;
++            }
++        }
++
++        return new int[] {newWidth, newHeight};
++    }
++
++
+     /** Build a {@link TerminalBitmap} from a {@link Bitmap}. */
+     public static TerminalBitmap build(TerminalBuffer terminalBuffer, int bitmapNum, Bitmap bitmap,
+                                        int x, int y, int cellWidth, int cellHeight) {
+@@ -373,16 +701,31 @@ public class TerminalBitmap {
+         int height = (bitmapHeight + cellHeight - 1) / cellHeight;
+         int s = 0;
+ 
++        // The bitmaps of the cells that are overwritten by this bitmap may no longer be referenced by
++        // any cell afterwards, in which case they must be released, otherwise a client that displays
++        // a new image at the same position for every frame would keep all of them in memory.
++        Set<Integer> overwrittenBitmapNums = null;
++
+         for (int i = 0; i < height; i++) {
+             if (y + i - s == terminalBuffer.mScreenRows) {
+                 terminalBuffer.scrollDownOneLine(0, terminalBuffer.mScreenRows, TextStyle.NORMAL);
+                 s++;
+             }
+             for (int j = 0; j < width ; j++) {
+-                terminalBuffer.setChar(x + j, y + i - s, '+', TextStyle.encodeTerminalBitmap(bitmapNum, j, i));
++                int row = y + i - s;
++
++                int overwrittenBitmapNum = TextStyle.getTerminalBitmapNum(terminalBuffer.getStyleAt(row, x + j));
++                if (overwrittenBitmapNum >= TerminalBuffer.TERMINAL_BITMAP__NUM_START && overwrittenBitmapNum != bitmapNum) {
++                    if (overwrittenBitmapNums == null) overwrittenBitmapNums = new HashSet<>();
++                    overwrittenBitmapNums.add(overwrittenBitmapNum);
++                }
++
++                terminalBuffer.setChar(x + j, row, '+', TextStyle.encodeTerminalBitmap(bitmapNum, j, i));
+             }
+         }
+ 
++        terminalBuffer.releaseUnreferencedTerminalBitmaps(overwrittenBitmapNums);
++
+         if (width * cellWidth < bitmapWidth) {
+             bitmap = Bitmap.createBitmap(bitmap, 0, 0, width * cellWidth, bitmapHeight);
+         }
+@@ -432,6 +775,26 @@ public class TerminalBitmap {
+     }
+ 
+ 
++    public boolean isKittyImage() {
++        return mIsKittyImage;
++    }
++
++    public long getKittyImageId() {
++        return mKittyImageId;
++    }
++
++    public long getKittyPlacementId() {
++        return mKittyPlacementId;
++    }
++
++    /** Mark this bitmap as a placement of a kitty graphics image. */
++    public void setKittyImage(long kittyImageId, long kittyPlacementId) {
++        mIsKittyImage = true;
++        mKittyImageId = kittyImageId;
++        mKittyPlacementId = kittyPlacementId;
++    }
++
++
+ 
+ 
+ 
+diff --git a/terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java b/terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java
+index 01b2b422..350ea184 100644
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java
+@@ -2,6 +2,7 @@ package com.termux.terminal;
+ 
+ import java.util.Arrays;
+ import java.util.HashSet;
++import java.util.Map;
+ import java.util.Set;
+ import java.util.HashMap;
+ 
+@@ -630,7 +631,7 @@ public final class TerminalBuffer {
+         if (terminalBitmap == null || terminalBitmap.getBitmap() == null) {
+             return 0;
+         }
+-        mTerminalBitmaps.put(bitmapNum, terminalBitmap);
++        addTerminalBitmap(terminalBitmap);
+ 
+         doTerminalBitmapsGC(30000);
+         return terminalBitmap.mScrollLines;
+@@ -711,13 +712,131 @@ public final class TerminalBuffer {
+         if (terminalBitmap == null || terminalBitmap.getBitmap() == null) {
+             return new int[] {0, 0};
+         }
+-        mTerminalBitmaps.put(bitmapNum, terminalBitmap);
++        addTerminalBitmap(terminalBitmap);
+ 
+         doTerminalBitmapsGC(30000);
+         return terminalBitmap.mCursorDelta;
+     }
+ 
+ 
++    /**
++     * Add a {@link TerminalBitmap} to the screen for a placement of a kitty graphics image.
++     *
++     * @param format The kitty graphics image format, check {@link KittyImage#FORMAT__PNG} and
++     *               {@link KittyImage#isRawFormat()} for more info.
++     * @param image The image data, which is the raw pixel data for the raw formats.
++     * @param pixelWidth The width in pixels of the image data, only required for the raw formats.
++     * @param pixelHeight The height in pixels of the image data, only required for the raw formats.
++     * @param sourceX The x coordinate in pixels of the source rectangle of the image to display.
++     * @param sourceY The y coordinate in pixels of the source rectangle of the image to display.
++     * @param sourceWidth The width in pixels of the source rectangle, or a value `< 1` for the rest
++     *                    of the image after `sourceX`.
++     * @param sourceHeight The height in pixels of the source rectangle, or a value `< 1` for the
++     *                     rest of the image after `sourceY`.
++     * @param kittyImageId The kitty graphics image id the bitmap is a placement of.
++     * @param kittyPlacementId The kitty graphics placement id of the bitmap.
++     * @return Returns an array with the number of rows the bitmap covers on the screen as the first
++     * value and the number of columns as the second value, or `{0, 0}` if the bitmap could not be
++     * created.
++     */
++    public synchronized int[] addTerminalBitmapForKittyImage(int format, byte[] image,
++                                                             int pixelWidth, int pixelHeight,
++                                                             int sourceX, int sourceY,
++                                                             int sourceWidth, int sourceHeight,
++                                                             int x, int y, int cellW, int cellH,
++                                                             int width, int height, boolean shouldPreserveAspectRatio,
++                                                             long kittyImageId, long kittyPlacementId) {
++        int bitmapNum = getFreeTerminalBitmapNum();
++        if (bitmapNum < TERMINAL_BITMAP__NUM_START) {
++            Logger.logError(mClient, LOG_TAG, "Cannot create more than " + TERMINAL_BITMAP__NUM_END + " bitmaps");
++            return new int[] {0, 0};
++        }
++
++        TerminalBitmap terminalBitmap = TerminalBitmap.buildForKittyImage(this, bitmapNum, format, image,
++            pixelWidth, pixelHeight, sourceX, sourceY, sourceWidth, sourceHeight, x, y,
++            cellW, cellH, width, height, shouldPreserveAspectRatio);
++
++        if (terminalBitmap == null || terminalBitmap.getBitmap() == null) {
++            return new int[] {0, 0};
++        }
++        terminalBitmap.setKittyImage(kittyImageId, kittyPlacementId);
++        addTerminalBitmap(terminalBitmap);
++
++        doTerminalBitmapsGC(30000);
++        return terminalBitmap.mCursorDelta;
++    }
++
++    /** Add a {@link TerminalBitmap} to {@link #mTerminalBitmaps} for the bitmap number it was created with. */
++    synchronized void addTerminalBitmap(TerminalBitmap terminalBitmap) {
++        mTerminalBitmaps.put(terminalBitmap.getBitmapNum(), terminalBitmap);
++    }
++
++
++    /**
++     * Delete the placements of a kitty graphics image and remove the {@link TerminalBitmap} that
++     * were created for them.
++     *
++     * @param kittyImageId The image id whose placements to delete.
++     * @param kittyPlacementId The placement id to delete, or {@link KittyImage#PLACEMENT_ID__NONE}
++     *                         to delete all the placements of the image.
++     */
++    public synchronized void deleteKittyImagePlacements(long kittyImageId, long kittyPlacementId) {
++        deleteKittyImagePlacements(kittyImageId, kittyPlacementId, false);
++    }
++
++    /**
++     * Delete the placements of all the kitty graphics images and remove the {@link TerminalBitmap}
++     * that were created for them. The bitmaps for sixel and iTerm images are not removed.
++     */
++    public synchronized void deleteAllKittyImagePlacements() {
++        deleteKittyImagePlacements(KittyImage.IMAGE_ID__NONE, KittyImage.PLACEMENT_ID__NONE, true);
++    }
++
++    private synchronized void deleteKittyImagePlacements(long kittyImageId, long kittyPlacementId, boolean allImages) {
++        if (mTerminalBitmaps.isEmpty()) return;
++
++        Set<Integer> bitmapsToRemove = new HashSet<>();
++        for (Map.Entry<Integer, TerminalBitmap> terminalBitmap : mTerminalBitmaps.entrySet()) {
++            TerminalBitmap bitmap = terminalBitmap.getValue();
++            if (!bitmap.isKittyImage()) continue;
++            if (!allImages &&
++                (bitmap.getKittyImageId() != kittyImageId ||
++                    (kittyPlacementId != KittyImage.PLACEMENT_ID__NONE &&
++                        bitmap.getKittyPlacementId() != kittyPlacementId))) {
++                continue;
++            }
++            bitmapsToRemove.add(terminalBitmap.getKey());
++        }
++
++        if (bitmapsToRemove.isEmpty()) return;
++
++        // Clear the cells of the screen and the transcript that the placements were rendered in.
++        for (TerminalRow line : mLines) {
++            if (line == null || !line.mHasTerminalBitmap) continue;
++
++            boolean hasTerminalBitmap = false;
++            for (int column = 0; column < mColumns; column++) {
++                int bitmapNum = TextStyle.getTerminalBitmapNum(line.getStyle(column));
++                if (bitmapNum < TERMINAL_BITMAP__NUM_START) continue;
++
++                if (bitmapsToRemove.contains(bitmapNum)) {
++                    line.setChar(column, ' ', TextStyle.NORMAL);
++                } else {
++                    hasTerminalBitmap = true;
++                }
++            }
++
++            // The flag is used to skip lines while removing and garbage collecting bitmaps, so it
++            // must be unset if the line no longer contains any bitmap cell.
++            line.mHasTerminalBitmap = hasTerminalBitmap;
++        }
++
++        for (Integer bitmapNum : bitmapsToRemove) {
++            mTerminalBitmaps.remove(bitmapNum);
++        }
++    }
++
++
+     /** Remove bitmaps that are completely scrolled out. */
+     public synchronized void removeScrolledOutTerminalBitmaps(int row) {
+         Set<Integer> bitmapsToRemove = new HashSet<>();
+@@ -748,6 +867,42 @@ public final class TerminalBuffer {
+         }
+     }
+ 
++    /**
++     * Remove the {@link TerminalBitmap} for the bitmap numbers that are no longer referenced by any
++     * cell of the screen or the transcript, which is called by
++     * {@link TerminalBitmap#buildOrThrow(TerminalBuffer, int, Bitmap, int, int, int, int)} with the
++     * bitmap numbers of the cells that were overwritten by a new bitmap.
++     *
++     * This does not rely on {@link #doTerminalBitmapsGC(int)}, which only runs once per `timeDelta`
++     * and would otherwise let a client that displays a new image at the same position for every frame
++     * keep every one of them in memory, since the kitty graphics `a=p` action can display an image
++     * that was already transmitted with a command of only around 30 bytes.
++     *
++     * The bitmaps are not recycled, since they may still be referenced by the renderer of the
++     * terminal view on another thread, so only the reference held by this buffer is released and the
++     * memory is freed once the garbage collector runs.
++     *
++     * @param bitmapNums The bitmap numbers to release if they are unreferenced. The set is modified.
++     */
++    synchronized void releaseUnreferencedTerminalBitmaps(Set<Integer> bitmapNums) {
++        if (bitmapNums == null || bitmapNums.isEmpty()) return;
++
++        for (TerminalRow line : mLines) {
++            if (line == null || !line.mHasTerminalBitmap) continue;
++            for (int column = 0; column < mColumns; column++) {
++                int bitmapNum = TextStyle.getTerminalBitmapNum(line.getStyle(column));
++                if (bitmapNum >= TERMINAL_BITMAP__NUM_START && bitmapNums.remove(bitmapNum) && bitmapNums.isEmpty()) {
++                    // All the bitmaps are still referenced by a cell.
++                    return;
++                }
++            }
++        }
++
++        for (Integer bitmapNum : bitmapNums) {
++            mTerminalBitmaps.remove(bitmapNum);
++        }
++    }
++
+     public synchronized void doTerminalBitmapsGC(int timeDelta) {
+         if (mTerminalBitmaps.isEmpty() || mTerminalBitmapsLastGC + timeDelta > SystemClock.uptimeMillis()) {
+             return;
+diff --git a/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java b/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
+index 93057ac8..5a263977 100644
+--- a/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
++++ b/terminal-emulator/src/main/java/com/termux/terminal/TerminalEmulator.java
+@@ -4,7 +4,10 @@ import android.util.Base64;
+ 
+ import java.nio.charset.StandardCharsets;
+ import java.util.Arrays;
++import java.util.Iterator;
++import java.util.LinkedHashMap;
+ import java.util.Locale;
++import java.util.Map;
+ import java.util.Objects;
+ import java.util.Stack;
+ 
+@@ -160,7 +163,9 @@ public final class TerminalEmulator {
+      *     {@link #mTerminalControlArgs}, and for later code points {@link #receiveApc(int)} is called
+      *     instead.
+      * <p>
+-     * Currently, APC commands are only parsed, but ignored as none are supported.
++     * The only APC commands supported are the kitty graphics protocol `APC _G` commands, check
++     * {@link #doApcKittyGraphics(KittyImage)} for more info. All other APC commands are parsed, but
++     * ignored.
+      * <p>
+      * - https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Application-Program-Command-functions
+      */
+@@ -353,6 +358,101 @@ public final class TerminalEmulator {
+ 
+ 
+ 
++    /** The {@link #ESC_APC} command type is not known yet. */
++    private static final int APC_TYPE__NONE = -1;
++    /** The {@link #ESC_APC} command is not supported and its arguments will be ignored. */
++    private static final int APC_TYPE__UNSUPPORTED = 0;
++    /** The {@link #ESC_APC} command is a kitty graphics protocol `APC _G` command. */
++    private static final int APC_TYPE__KITTY_GRAPHICS = 1;
++    /**
++     * The {@link #ESC_APC} command cannot be processed, like if its control data is too long, so the
++     * rest of it is discarded instead of being printed on the terminal as text.
++     */
++    private static final int APC_TYPE__DISCARD = 2;
++
++    /**
++     * The Application Program Command `type` received as `ESC _ type`.
++     * This will be set as soon as the first code point after the `APC` escape sequence is received.
++     */
++    private int mApcType = APC_TYPE__NONE;
++
++    /**
++     * The initial capacity for the control data of a kitty graphics command stored in
++     * {@link #mTerminalControlArgs}. The `base64` encoded image data of a command is not stored in
++     * it, so only the `key=value` pairs before the `;` need to fit, which is normally under 64
++     * characters.
++     */
++    private static final int KITTY_GRAPHICS_CONTROL_DATA__INITIAL_CAPACITY = 128;
++
++    /**
++     * The max length of the control data of a kitty graphics command stored in
++     * {@link #mTerminalControlArgs}, which is the `key=value` pairs before the `;` that starts the
++     * `base64` encoded image data. The protocol defines around 25 keys with values of at most 10
++     * digits, so `4KB` is far more than a client can have a use for, and a command with control data
++     * longer than that is discarded instead of being printed on the terminal as text.
++     *
++     * The image data itself is not stored in {@link #mTerminalControlArgs} but is decoded as it is
++     * received by {@link KittyImage#readImageChar(char)}, so the size of the image data a single
++     * command can send is not limited, and is only bound in total by
++     * {@link KittyImage#IMAGE_DATA__MAX_LENGTH}.
++     */
++    private static final int KITTY_GRAPHICS_CONTROL_DATA__MAX_LENGTH = 4 * 1024;
++
++    /**
++     * The {@link KittyImage} if a kitty graphics image is being received with multiple commands,
++     * which is the case if the `m=1` key was passed with the last command received for the image.
++     */
++    private KittyImage mKittyImage;
++
++    /**
++     * The {@link KittyImage} of the kitty graphics command whose `base64` encoded image data is
++     * currently being received, which is set as soon as the `;` that ends the control data of the
++     * command has been received, and unset when the command has been processed.
++     */
++    private KittyImage mKittyGraphicsPayload;
++
++    /**
++     * The image data transmitted for a kitty graphics image id, which is kept so that the image can
++     * be displayed again with an `a=p` command without transmitting it again.
++     */
++    private static final class KittyStoredImage {
++
++        /** The image format the image data was transmitted with, check {@link KittyImage#getFormat()}. */
++        final int mFormat;
++
++        /** The image data, which is the raw pixel data for {@link KittyImage#isRawFormat()} formats. */
++        final byte[] mImage;
++
++        /** The width and height in pixels of the image data, only set for the raw formats. */
++        final int mPixelWidth, mPixelHeight;
++
++        KittyStoredImage(int format, byte[] image, int pixelWidth, int pixelHeight) {
++            mFormat = format;
++            mImage = image;
++            mPixelWidth = pixelWidth;
++            mPixelHeight = pixelHeight;
++        }
++
++    }
++
++    /**
++     * The images transmitted for kitty graphics image ids with the `a=t` and `a=T` actions.
++     * The map is in insertion order so that the oldest images can be evicted first if
++     * {@link #KITTY_IMAGES__MAX_COUNT} or {@link #KITTY_IMAGES__MAX_TOTAL_SIZE} is exceeded.
++     */
++    private final LinkedHashMap<Long, KittyStoredImage> mKittyImages = new LinkedHashMap<>();
++
++    /** The combined size in bytes of all the image data stored in {@link #mKittyImages}. */
++    private int mKittyImagesTotalSize;
++
++    /** The max number of images whose data is stored in {@link #mKittyImages}. */
++    private static final int KITTY_IMAGES__MAX_COUNT = 32;
++
++    /** The max combined size in bytes of all the image data stored in {@link #mKittyImages}. */
++    private static final int KITTY_IMAGES__MAX_TOTAL_SIZE = 8 * 1024 * 1024;
++
++
++
+     /**
+      * True if the current escape sequence should continue, false if the current escape sequence should be terminated.
+      * Used when parsing a single character.
+@@ -2094,6 +2194,7 @@ public final class TerminalEmulator {
+                 break;
+             case '_': // APC - Application Program Command.
+                 clearTerminalControlArgs();
++                clearApcTypeVariables();
+                 continueSequence(ESC_APC);
+                 break;
+             default:
+@@ -2597,7 +2698,41 @@ public final class TerminalEmulator {
+                 continueSequence(ESC_APC__ESC);
+                 break;
+             default:
+-                if (!collectTerminalControlArgs(b)) return;
++                // The `base64` encoded image data of a kitty graphics command is decoded as it is
++                // received instead of being collected in the args buffer first, so that a client
++                // that sends an entire image with a single command is supported.
++                if (mKittyGraphicsPayload != null) {
++                    mKittyGraphicsPayload.readImageChar((char) b);
++                    continueSequence(ESC_APC);
++                    return;
++                }
++
++                if (mApcType == APC_TYPE__DISCARD) {
++                    continueSequence(ESC_APC);
++                    return;
++                }
++
++                if (!collectTerminalControlArgs(b)) {
++                    abortApc();
++                    return;
++                }
++
++                if (mApcType == APC_TYPE__NONE) {
++                    setApcTypeVariables();
++                }
++
++                if (mApcType == APC_TYPE__KITTY_GRAPHICS) {
++                    if (b == ';') {
++                        startApcKittyGraphicsPayload();
++                    } else if (mTerminalControlArgs.length() >= KITTY_GRAPHICS_CONTROL_DATA__MAX_LENGTH) {
++                        Logger.logError(mClient, LOG_TAG, "Discarding kitty graphics command with" +
++                            " control data longer than max length " + KITTY_GRAPHICS_CONTROL_DATA__MAX_LENGTH);
++                        mKittyImage = null;
++                        mApcType = APC_TYPE__DISCARD;
++                        clearTerminalControlArgs();
++                    }
++                }
++                break;
+         }
+     }
+ 
+@@ -2607,28 +2742,470 @@ public final class TerminalEmulator {
+     private void receiveApcEsc(final int b) {
+         switch (b) {
+             case '\\':
+-                //doApc();
+-                //clearApcTypeVariables();
++                doApc();
++                clearApcTypeVariables();
+                 break;
+             default:
+-                // The ESC character was not followed by a \, so insert the ESC and
+-                // the current character in arg buffer.
+-                if (!collectTerminalControlArgs(27)) return;
+-                if (!collectTerminalControlArgs(b)) return;
++                // The ESC character was not followed by a \, so it and the current character are
++                // part of the command data.
++                if (mKittyGraphicsPayload != null) {
++                    mKittyGraphicsPayload.readImageChar((char) 27);
++                    mKittyGraphicsPayload.readImageChar((char) b);
++                    continueSequence(ESC_APC);
++                    break;
++                }
++
++                if (mApcType == APC_TYPE__DISCARD) {
++                    continueSequence(ESC_APC);
++                    break;
++                }
++
++                // Insert the ESC and the current character in arg buffer.
++                if (!collectTerminalControlArgs(27)) {
++                    abortApc();
++                    return;
++                }
++                if (!collectTerminalControlArgs(b)) {
++                    abortApc();
++                    return;
++                }
+                 continueSequence(ESC_APC);
+                 break;
+         }
+     }
+ 
++    /**
++     * Abort an {@link #ESC_APC} command whose args could not be collected, like if the args buffer
++     * overflowed. The command will not be processed, and the data received for any kitty graphics
++     * image being transmitted with multiple commands is incomplete and must be dropped.
++     */
++    private void abortApc() {
++        mKittyImage = null;
++        clearApcTypeVariables();
++    }
++
++    /**
++     * Start receiving the `base64` encoded image data of a kitty graphics command, which is called
++     * as soon as the `;` that ends its control data has been received, so that the image data can be
++     * decoded as it is received instead of being collected in {@link #mTerminalControlArgs} first.
++     */
++    private void startApcKittyGraphicsPayload() {
++        KittyImage kittyImage = resolveApcKittyGraphicsCommand();
++
++        // The control data has been read, and the image data is not stored in the args buffer, so it
++        // is no longer needed for this command.
++        clearTerminalControlArgs();
++
++        if (!kittyImage.isFailed()) {
++            kittyImage.startImage();
++        }
++
++        // The image data is still passed to the command if it has already failed, so that it is
++        // discarded instead of being printed on the terminal as text.
++        mKittyGraphicsPayload = kittyImage;
++    }
++
++    /**
++     * Read the control data of a kitty graphics command from {@link #mTerminalControlArgs} and get
++     * the {@link KittyImage} to process the command with, which is the {@link #mKittyImage} that is
++     * still being received if the command is a continuation chunk for it.
++     *
++     * @return Returns the {@link KittyImage} for the command, which will have
++     * {@link KittyImage#getErrorCode()} set if the control data was not valid.
++     */
++    private KittyImage resolveApcKittyGraphicsCommand() {
++        KittyImage kittyImage = new KittyImage(mClient);
++
++        // The `mTerminalControlArgs` contains `G<control data>[;]`.
++        if (kittyImage.readControlData(mTerminalControlArgs, /* `G` */ 1) < 0) {
++            // The control data is not valid, so an image that is still being received cannot be
++            // continued by this command either.
++            mKittyImage = null;
++            return kittyImage;
++        }
++
++        // As per the protocol, a continuation chunk of an image being received with multiple
++        // commands only passes the `m` and `q` keys, so a command that passes the `a` key is always
++        // a new command, even if the previous image was not received completely.
++        if (mKittyImage != null) {
++            if (kittyImage.hasAction()) {
++                Logger.logWarn(mClient, LOG_TAG, "A new kitty graphics command received while an image was still being received");
++                mKittyImage = null;
++            } else {
++                mKittyImage.readContinuationControlData(kittyImage);
++                kittyImage = mKittyImage;
++            }
++        }
++
++        return kittyImage;
++    }
++
++    /**
++     * Set {@link #ESC_APC} type variables. The type of an `APC` command is defined by the first
++     * code point received after the `APC` escape sequence.
++     */
++    void setApcTypeVariables() {
++        if (mApcType != APC_TYPE__NONE) return;
++        if (mTerminalControlArgs.length() < 1) return;
++
++        if (mTerminalControlArgs.charAt(0) == 'G') {
++            // Only the control data of a kitty graphics command is stored in the args buffer, since
++            // its image data is decoded as it is received, so only a small capacity is required.
++            mApcType = APC_TYPE__KITTY_GRAPHICS;
++            ensureTerminalControlArgsCapacity(KITTY_GRAPHICS_CONTROL_DATA__INITIAL_CAPACITY);
++        } else {
++            mApcType = APC_TYPE__UNSUPPORTED;
++        }
++    }
++
+     /**
+      * Clear {@link #ESC_APC} type variables.
++     *
++     * The {@link #mKittyImage} is not cleared as sequential APC commands will be received for an
++     * image transmitted with multiple commands, and the variable is required to be set until the
++     * final command for it is received.
+      */
+-    public void clearApcTypeVariables() {}
++    public void clearApcTypeVariables() {
++        mApcType = APC_TYPE__NONE;
++        mKittyGraphicsPayload = null;
++    }
+ 
+     /**
+      * Do {@link #ESC_APC}. Check its docs for more info.
+      */
+-    private void doApc() {}
++    private void doApc() {
++        if (mKittyGraphicsPayload != null) {
++            // The image data of the command has already been received and decoded.
++            doApcKittyGraphics(mKittyGraphicsPayload);
++        } else if (mApcType == APC_TYPE__KITTY_GRAPHICS) {
++            // A command without any image data, like `a=p` and `a=d`.
++            KittyImage kittyImage = resolveApcKittyGraphicsCommand();
++            if (!kittyImage.isFailed()) {
++                kittyImage.startImage();
++            }
++            doApcKittyGraphics(kittyImage);
++        } else {
++            // All other APC commands are silently ignored, like xterm does.
++            if (LOG_ESCAPE_SEQUENCES)
++                Logger.logWarn(mClient, LOG_TAG, "Ignoring unsupported APC command");
++        }
++
++        // Free image data from memory held in apc command arguments as it is no longer needed.
++        clearTerminalControlArgs();
++
++        finishSequence();
++    }
++
++
++
++    /**
++     * Do a kitty graphics protocol `APC _ G <control data> [; <payload>] ST` command.
++     *
++     * Only a minimal subset of the protocol is supported.
++     *
++     * The following is supported:
++     * - `a=t` (transmit), `a=T` (transmit and display), `a=p` (display an image that was already
++     *   transmitted), `a=q` (query) and `a=d` (delete) actions.
++     * - `t=d` (direct) transmission medium, where the image data is sent in the command payload.
++     * - `f=100` (`PNG`), `f=24` (raw `RGB`) and `f=32` (raw `RGBA`) image formats, with the pixel
++     *   dimensions of the raw formats passed with the `s` and `v` keys.
++     * - `m=1`/`m=0` chunked transmission of the image data with multiple commands.
++     * - `i=<image id>` and `p=<placement id>`, and the `d=a`, `d=A`, `d=i` and `d=I` delete modes.
++     * - `c=<columns>`/`r=<rows>` for the number of cells to display the image in.
++     * - `x=`, `y=`, `w=` and `h=` for displaying only a source rectangle of the transmitted image,
++     *   which is cropped out of the image before it is scaled to the cells it is displayed in.
++     * - `C=1` for not moving the cursor after displaying an image.
++     * - `q=<quiet level>` for suppressing success and error responses.
++     *
++     * The following is **not** supported and will result in an `ENOTSUP` error response:
++     * - `t=f`, `t=t` and `t=s` transmission mediums, where the image data is read from a file or
++     *   shared memory. Reading arbitrary files that the terminal has access to on behalf of a
++     *   client is a security concern, so this is intentionally not implemented.
++     * - `o=z` (`zlib`) compressed image data.
++     * - The `a=f` (animation frame), `a=a` (animate) and `a=c` (compose) actions.
++     *
++     * The image data of a command is decoded as it is received by {@link KittyImage#readImageChar(char)}
++     * instead of being collected in {@link #mTerminalControlArgs} first, so a client may send an
++     * entire image with a single command instead of splitting it into the chunks of at most `4096`
++     * bytes the protocol recommends.
++     *
++     * The keys for unsupported features are read but ignored instead of resulting in an error
++     * response, since a client is expected to be able to send them for images this terminal can
++     * display. Every key other than the `a`, `d`, `t`, `o`, `f`, `i`, `p`, `m`, `q`, `c`, `r`, `s`,
++     * `v`, `C`, `x`, `y`, `w` and `h` keys listed above is ignored, and its value is not validated
++     * since it is not used. These are the `I` (image number), `z` (z-index), `X` and `Y` (pixel
++     * offset of the image inside its first cell) and `U` (unicode placeholder) keys, the `S`, `O`,
++     * `P` and `Q` keys for the transmission mediums and placement features that are not supported,
++     * and any key that is not part of the protocol at all. Note that not honouring `X` and `Y` means
++     * an image is aligned to the cell grid instead of being offset by up to one cell width and
++     * height, and that not honouring `I` means a client must pass an image id with the `i` key for
++     * an image it wants to display again with an `a=p` command.
++     *
++     * - https://sw.kovidgoyal.net/kitty/graphics-protocol/
++     */
++    private void doApcKittyGraphics(KittyImage kittyImage) {
++        if (kittyImage.isFailed()) {
++            mKittyImage = null;
++            respondToKittyGraphicsCommand(kittyImage);
++            return;
++        }
++
++        // Wait for the remaining chunks of the image before processing the command. No response is
++        // sent until the final chunk has been received.
++        if (kittyImage.hasMoreChunks()) {
++            mKittyImage = kittyImage;
++            return;
++        }
++
++        mKittyImage = null;
++
++        switch (kittyImage.getAction()) {
++            case KittyImage.ACTION__QUERY:
++                doKittyGraphicsQuery(kittyImage);
++                break;
++            case KittyImage.ACTION__TRANSMIT:
++            case KittyImage.ACTION__TRANSMIT_AND_DISPLAY:
++                doKittyGraphicsTransmit(kittyImage);
++                break;
++            case KittyImage.ACTION__PUT:
++                doKittyGraphicsPut(kittyImage);
++                break;
++            case KittyImage.ACTION__DELETE:
++                doKittyGraphicsDelete(kittyImage);
++                break;
++            default:
++                kittyImage.setStateFailed(KittyImage.ERROR__ENOTSUP, "unsupported action");
++                break;
++        }
++
++        respondToKittyGraphicsCommand(kittyImage);
++    }
++
++    /**
++     * Do a kitty graphics `a=q` command.
++     *
++     * The command is used by clients to detect whether the terminal supports the protocol, and the
++     * image data passed with it must be validated but must not be stored or displayed.
++     */
++    private void doKittyGraphicsQuery(KittyImage kittyImage) {
++        // The transmission medium, image format and compression have already been validated while
++        // reading the control data, so only the image data itself is left to validate. The image
++        // data of the `f=100` (`PNG`) format is not decoded into a bitmap for a query, since that
++        // would be an expensive operation for data that is going to be discarded.
++        kittyImage.finishImage();
++    }
++
++    /** Do a kitty graphics `a=t` or `a=T` command. */
++    private void doKittyGraphicsTransmit(KittyImage kittyImage) {
++        if (!kittyImage.finishImage()) return;
++
++        long imageId = kittyImage.getImageId();
++        KittyStoredImage storedImage = new KittyStoredImage(kittyImage.getFormat(),
++            kittyImage.getDecodedImage(), kittyImage.getPixelWidth(), kittyImage.getPixelHeight());
++
++        // The image is only stored if it can be referenced by an image id with an `a=p` command later.
++        if (imageId != KittyImage.IMAGE_ID__NONE) {
++            storeKittyImage(imageId, storedImage);
++        }
++
++        if (kittyImage.getAction() == KittyImage.ACTION__TRANSMIT_AND_DISPLAY) {
++            placeKittyImage(kittyImage, storedImage);
++        }
++    }
++
++    /**
++     * Do a kitty graphics `a=p` command to display an image that was already transmitted with an
++     * `a=t` or `a=T` command without transmitting the image data again.
++     */
++    private void doKittyGraphicsPut(KittyImage kittyImage) {
++        long imageId = kittyImage.getImageId();
++        if (imageId == KittyImage.IMAGE_ID__NONE) {
++            kittyImage.setStateFailed(KittyImage.ERROR__EINVAL, "missing image id");
++            return;
++        }
++
++        KittyStoredImage storedImage = mKittyImages.get(imageId);
++        if (storedImage == null) {
++            kittyImage.setStateFailed(KittyImage.ERROR__ENOENT, "no image transmitted for image id");
++            return;
++        }
++
++        placeKittyImage(kittyImage, storedImage);
++    }
++
++    /** Display a kitty graphics image at the cursor position as a placement of its image id. */
++    private void placeKittyImage(KittyImage kittyImage, KittyStoredImage storedImage) {
++        // The source rectangle is validated against the dimensions the image was transmitted with if
++        // they are known, so that a client gets an error response instead of the wrong part of the
++        // image being displayed.
++        if (!kittyImage.validateSourceRectangle(storedImage.mPixelWidth, storedImage.mPixelHeight)) {
++            return;
++        }
++
++        int[] cursorDelta = mScreen.addTerminalBitmapForKittyImage(storedImage.mFormat, storedImage.mImage,
++            storedImage.mPixelWidth, storedImage.mPixelHeight,
++            kittyImage.getSourceX(), kittyImage.getSourceY(),
++            kittyImage.getSourceWidth(), kittyImage.getSourceHeight(),
++            mCursorCol, mCursorRow, mCellWidthPixels, mCellHeightPixels,
++            kittyImage.getWidthPixels(mCellWidthPixels), kittyImage.getHeightPixels(mCellHeightPixels),
++            kittyImage.shouldPreserveAspectRatio(),
++            kittyImage.getImageId(), kittyImage.getPlacementId());
++
++        // A bitmap always covers at least one column if it was created successfully.
++        if (cursorDelta[1] < 1) {
++            kittyImage.setStateFailed(KittyImage.ERROR__EBADPNG, "displaying image failed");
++            return;
++        }
++
++        // The `C=1` key requires the cursor to be left where it was, which clients that position the
++        // cursor themselves before displaying an image rely on.
++        if (kittyImage.shouldMoveCursor()) {
++            moveCursorAfterTerminalBitmap(cursorDelta);
++        }
++    }
++
++    /** Do a kitty graphics `a=d` command. */
++    private void doKittyGraphicsDelete(KittyImage kittyImage) {
++        char deleteMode = kittyImage.getDeleteMode();
++        switch (deleteMode) {
++            case KittyImage.DELETE_MODE__NONE: // The `d` key defaults to `d=a`.
++            case KittyImage.DELETE_MODE__ALL:
++            case KittyImage.DELETE_MODE__ALL_AND_FREE_DATA:
++                // All the placements are deleted regardless of the image id passed as per the protocol.
++                mScreen.deleteAllKittyImagePlacements();
++                if (deleteMode == KittyImage.DELETE_MODE__ALL_AND_FREE_DATA) {
++                    clearKittyImages();
++                }
++                break;
++            case KittyImage.DELETE_MODE__ID:
++            case KittyImage.DELETE_MODE__ID_AND_FREE_DATA:
++                long imageId = kittyImage.getImageId();
++                if (imageId == KittyImage.IMAGE_ID__NONE) {
++                    kittyImage.setStateFailed(KittyImage.ERROR__EINVAL, "missing image id");
++                    return;
++                }
++
++                // Deleting an image that does not exist is not an error as per the protocol. Only
++                // the placement passed with the `p` key is deleted if it is passed.
++                mScreen.deleteKittyImagePlacements(imageId, kittyImage.getPlacementId());
++                if (deleteMode == KittyImage.DELETE_MODE__ID_AND_FREE_DATA) {
++                    removeKittyImage(imageId);
++                }
++                break;
++            default:
++                // The `d=n`, `d=c`, `d=p`, `d=q`, `d=r`, `d=x`, `d=y` and `d=z` delete modes require
++                // image numbers or coordinates, which are not supported.
++                kittyImage.setStateFailed(KittyImage.ERROR__ENOTSUP, "unsupported delete mode");
++                break;
++        }
++    }
++
++    /**
++     * Send the response for a kitty graphics command as per the quiet level passed with its `q` key.
++     *
++     * The success response is `ESC _ G i=<id> ; OK ST` and the error response is
++     * `ESC _ G i=<id> ; <error code> : <error message> ST`.
++     */
++    private void respondToKittyGraphicsCommand(KittyImage kittyImage) {
++        // A response cannot be matched with the command that caused it without an image id, so none
++        // is sent, like kitty does.
++        long imageId = kittyImage.getImageId();
++        if (imageId == KittyImage.IMAGE_ID__NONE) return;
++
++        int quiet = kittyImage.getQuiet();
++
++        if (!kittyImage.isFailed()) {
++            if (quiet >= KittyImage.QUIET__SUCCESS) return;
++            mSession.write("\033_Gi=" + imageId + ";OK\033\\");
++        } else {
++            if (quiet >= KittyImage.QUIET__ALL) return;
++            mSession.write("\033_Gi=" + imageId + ";" + kittyImage.getErrorCode() + ":" + kittyImage.getErrorMessage() + "\033\\");
++        }
++    }
++
++    /**
++     * Store the image transmitted for a kitty graphics image id so that it can be displayed again
++     * with an `a=p` command and freed with an `a=d,d=I` command.
++     */
++    private void storeKittyImage(long imageId, KittyStoredImage storedImage) {
++        removeKittyImage(imageId);
++
++        if (storedImage.mImage.length > KITTY_IMAGES__MAX_TOTAL_SIZE) {
++            Logger.logWarn(mClient, LOG_TAG, "Not storing kitty graphics image " + imageId + " with" +
++                " size " + storedImage.mImage.length + " greater than max total size " + KITTY_IMAGES__MAX_TOTAL_SIZE);
++            return;
++        }
++
++        mKittyImages.put(imageId, storedImage);
++        mKittyImagesTotalSize += storedImage.mImage.length;
++
++        // Evict the oldest images if the storage limits are exceeded.
++        Iterator<Map.Entry<Long, KittyStoredImage>> iterator = mKittyImages.entrySet().iterator();
++        while (iterator.hasNext() &&
++            (mKittyImages.size() > KITTY_IMAGES__MAX_COUNT || mKittyImagesTotalSize > KITTY_IMAGES__MAX_TOTAL_SIZE)) {
++            Map.Entry<Long, KittyStoredImage> entry = iterator.next();
++            if (entry.getKey() == imageId) continue;
++            mKittyImagesTotalSize -= entry.getValue().mImage.length;
++            iterator.remove();
++        }
++    }
++
++    /** Remove the image stored for a kitty graphics image id. */
++    private void removeKittyImage(long imageId) {
++        KittyStoredImage storedImage = mKittyImages.remove(imageId);
++        if (storedImage != null) {
++            mKittyImagesTotalSize -= storedImage.mImage.length;
++        }
++    }
++
++    /** Remove the image data stored for all the kitty graphics image ids. */
++    private void clearKittyImages() {
++        mKittyImages.clear();
++        mKittyImagesTotalSize = 0;
++    }
++
++    /**
++     * Get the length of the image data stored for a kitty graphics image id, or `-1` if no image
++     * data is stored for it.
++     */
++    public int getKittyImageDataLength(long imageId) {
++        KittyStoredImage storedImage = mKittyImages.get(imageId);
++        return storedImage != null ? storedImage.mImage.length : -1;
++    }
++
++    /**
++     * Move the cursor to after a {@link TerminalBitmap} that was added to the screen.
++     *
++     * If the image fits on the screen, then the cursor is moved to the column after the image on the
++     * last row the image covers, otherwise it is wrapped to the first column of the row after the
++     * image.
++     *
++     * **Note that this changes the behaviour of sixel and iTerm images as well.** The condition to
++     * check if the image fits was `col < mColumns - 1`, which treated an image that ends exactly at
++     * the last column of the screen as if it did not fit, and so consumed one row more than the image
++     * covers and left the cursor at the first column of it. An image that ends exactly at the last
++     * column does fit, so the condition must be `col < mColumns`. Check the `0003` patch in the pull
++     * request for this as a standalone change.
++     *
++     * @param cursorDelta The cursor delta returned by
++     * {@link TerminalBuffer#addTerminalBitmapForImage(byte[], int, int, int, int, int, int, boolean)},
++     * where the first value is the number of rows the bitmap covers on the screen and the second
++     * value is the number of columns. The array is not modified, since it is the
++     * {@link TerminalBitmap#getCursorDelta()} array of the bitmap itself.
++     */
++    void moveCursorAfterTerminalBitmap(int[] cursorDelta) {
++        int rows = cursorDelta[0];
++        int col = cursorDelta[1] + mCursorCol;
++        if (col < mColumns) {
++            rows -= 1;
++        } else {
++            col = 0;
++        }
++        for (; rows > 0; rows--) {
++            doLinefeed();
++        }
++        mCursorCol = col;
++    }
+ 
+ 
+ 
+@@ -2979,16 +3556,7 @@ public final class TerminalEmulator {
+                                 iTermImage.getWidth(), iTermImage.getHeight(),
+                                 iTermImage.shouldPreserveAspectRatio());
+ 
+-                            int col = cursorDelta[1] + mCursorCol;
+-                            if (col < mColumns - 1) {
+-                                cursorDelta[0] -= 1;
+-                            } else {
+-                                col = 0;
+-                            }
+-                            for (; cursorDelta[0] > 0; cursorDelta[0]--) {
+-                                doLinefeed();
+-                            }
+-                            mCursorCol = col;
++                            moveCursorAfterTerminalBitmap(cursorDelta);
+                         }
+                         // Saving files in downloads folder is not supported currently.
+                         else {}
+@@ -3518,7 +4086,10 @@ public final class TerminalEmulator {
+ 
+         clearTerminalControlArgs();
+         clearOscTypeVariables();
++        clearApcTypeVariables();
+         mITermImage = null;
++        mKittyImage = null;
++        clearKittyImages();
+     }
+ 
+     public String getSelectedText(int x1, int y1, int x2, int y2) {
+diff --git a/terminal-emulator/src/test/java/com/termux/terminal/ApcTest.java b/terminal-emulator/src/test/java/com/termux/terminal/ApcTest.java
+index 4f6292aa..954a308a 100644
+--- a/terminal-emulator/src/test/java/com/termux/terminal/ApcTest.java
++++ b/terminal-emulator/src/test/java/com/termux/terminal/ApcTest.java
+@@ -5,9 +5,9 @@ public class ApcTest extends TerminalTestCase {
+     public void testApcConsumed() {
+         // At time of writing this is part of what yazi sends for probing for kitty graphics protocol support:
+         // https://github.com/sxyazi/yazi/blob/0cdaff98d0b3723caff63eebf1974e7907a43a2c/yazi-adapter/src/emulator.rs#L129
+-        // This should not result in anything being written to the screen: If kitty graphics protocol support
+-        // is implemented it should instead result in an error code on stdin, and if not it should be consumed
+-        // silently just as xterm does. See https://sw.kovidgoyal.net/kitty/graphics-protocol/.
++        // This should not result in anything being written to the screen: The kitty graphics protocol
++        // capability query is instead answered on stdin, which is checked by `KittyGraphicsTest`.
++        // See https://sw.kovidgoyal.net/kitty/graphics-protocol/.
+         withTerminalSized(2, 2)
+             .enterString("\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\")
+             .assertLinesAre("  ", "  ");
+diff --git a/terminal-emulator/src/test/java/com/termux/terminal/KittyGraphicsTest.java b/terminal-emulator/src/test/java/com/termux/terminal/KittyGraphicsTest.java
+new file mode 100644
+index 00000000..a14db7ac
+--- /dev/null
++++ b/terminal-emulator/src/test/java/com/termux/terminal/KittyGraphicsTest.java
+@@ -0,0 +1,1315 @@
++package com.termux.terminal;
++
++import java.util.Arrays;
++import java.util.Base64;
++import java.util.HashSet;
++import java.util.Set;
++
++/**
++ * Tests for the kitty graphics protocol `APC _G` commands.
++ *
++ * - https://sw.kovidgoyal.net/kitty/graphics-protocol/
++ *
++ * Note that the android `Bitmap` and `BitmapFactory` classes are not available in unit tests since
++ * `unitTests.returnDefaultValues` is enabled for the `terminal-emulator` module, which makes
++ * `Bitmap.createBitmap()` return `null`, so no image can ever actually be placed on the screen here.
++ * Commands that display an image therefore always respond with an `EBADPNG` error in these tests,
++ * while the same commands respond with `OK` on a device. Everything up to creating the bitmap does
++ * not depend on the android platform and is covered, and the code that operates on placements after
++ * they have been created is covered by creating the placements directly instead, check
++ * {@link #testDeleteKittyImagePlacementsClearsTheCellsOfThePlacements()}.
++ */
++public class KittyGraphicsTest extends TerminalTestCase {
++
++    /** A valid `1x1` `PNG` image, `base64` encoded, which decodes to 70 bytes. */
++    private static final String PNG_BASE64 =
++        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
++
++    /** The length of the image data {@link #PNG_BASE64} decodes to. */
++    private static final int PNG_LENGTH = 70;
++
++    /** The first chunk of {@link #PNG_BASE64}, whose length is a multiple of `4` as required. */
++    private static final String PNG_BASE64_CHUNK_0 = PNG_BASE64.substring(0, 40);
++    private static final String PNG_BASE64_CHUNK_1 = PNG_BASE64.substring(40);
++
++    /** Raw `RGB` (`f=24`) pixel data for a `1x1` and a `2x2` image, `base64` encoded. */
++    private static final String RGB_BASE64_1X1 = "AQID";
++    private static final String RGB_BASE64_2X2 = "AQIDBAUGBwgJCgsM";
++
++    /** Raw `RGBA` (`f=32`) pixel data for a `1x1` and a `2x2` image, `base64` encoded. */
++    private static final String RGBA_BASE64_1X1 = "AQIDBA==";
++    private static final String RGBA_BASE64_2X2 = "AQIDBAUGBwgJCgsMDQ4PEA==";
++
++
++
++    /* Capability queries (`a=q`). */
++
++    public void testCapabilityQueryRespondsOk() {
++        // The exact string yazi and the kitty documentation use for probing terminal support.
++        withTerminalSized(10, 5);
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\",
++            "\033_Gi=31;OK\033\\");
++    }
++
++    public void testCapabilityQueryDoesNotPaintScreen() {
++        withTerminalSized(2, 2);
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\",
++            "\033_Gi=31;OK\033\\");
++        assertLinesAre("  ", "  ");
++    }
++
++    public void testCapabilityQueryWithoutImageIdIsSilent() {
++        // A response cannot be matched with the command that caused it without an image id.
++        withTerminalSized(10, 5);
++        assertEnteringStringGivesResponse("\033_Ga=q,t=d,f=24;AAAA\033\\", "");
++    }
++
++    public void testCapabilityQueryWithUnsupportedTransmissionMediumRespondsError() {
++        withTerminalSized(10, 5);
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=1,v=1,a=q,t=f,f=24;L3RtcC9pbWc=\033\\",
++            "\033_Gi=31;ENOTSUP:unsupported transmission medium\033\\");
++    }
++
++    public void testCapabilityQueryValidatesTheImageData() {
++        // A capability query must not blindly respond with `OK`, since a client uses the response to
++        // decide what it can send.
++        withTerminalSized(10, 5);
++
++        // The pixel dimensions of the raw formats must match the length of the image data.
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=2,v=2,a=q,t=d,f=24;AAAA\033\\",
++            "\033_Gi=31;EINVAL:image data of length 3 does not match the 12 bytes required for pixel dimensions 2x2\033\\");
++
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,a=q,t=d,f=32;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=31;EINVAL:missing pixel dimensions for image data of length 4\033\\");
++
++        // Compressed image data is not supported.
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=1,v=1,a=q,t=d,f=24,o=z;AAAA\033\\",
++            "\033_Gi=31;ENOTSUP:unsupported compression\033\\");
++
++        // The image data must be valid `base64`.
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AA!A\033\\",
++            "\033_Gi=31;EBADDATA:invalid base64 image data\033\\");
++    }
++
++    public void testCapabilityQueryDoesNotStoreTheImage() {
++        withTerminalSized(10, 5);
++        assertEnteringStringGivesResponse(
++            "\033_Gi=31,s=1,v=1,a=q,t=d,f=24;" + RGB_BASE64_1X1 + "\033\\",
++            "\033_Gi=31;OK\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(31));
++    }
++
++
++    /* Quiet levels (`q=`). */
++
++    public void testQuietLevelsForSuccessResponse() {
++        withTerminalSized(10, 5);
++
++        // `q` not passed, so respond.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=1,m=0;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=1;OK\033\\");
++
++        // `q=1` suppresses success responses.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=1,m=0,q=1;" + PNG_BASE64 + "\033\\", "");
++
++        // `q=2` suppresses success and error responses.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=1,m=0,q=2;" + PNG_BASE64 + "\033\\", "");
++    }
++
++    public void testQuietLevelsForErrorResponse() {
++        withTerminalSized(10, 5);
++
++        // `q` not passed, so respond.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=2,m=0,o=z;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=2;ENOTSUP:unsupported compression\033\\");
++
++        // `q=1` only suppresses success responses, so still respond.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=2,m=0,o=z,q=1;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=2;ENOTSUP:unsupported compression\033\\");
++
++        // `q=2` suppresses success and error responses.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=2,m=0,o=z,q=2;" + PNG_BASE64 + "\033\\", "");
++    }
++
++    public void testResponseDoesNotDependOnTheOrderOfTheControlDataKeys() {
++        // All the control data is read even if a key is invalid, so that the `i` and `q` keys
++        // required to send the response are read regardless of the order the keys are passed in.
++        withTerminalSized(10, 5);
++
++        assertEnteringStringGivesResponse("\033_Gq=2,o=z,i=3,a=t,f=100,m=0;" + PNG_BASE64 + "\033\\", "");
++        assertEnteringStringGivesResponse("\033_Go=z,q=2,i=3,a=t,f=100,m=0;" + PNG_BASE64 + "\033\\", "");
++        assertEnteringStringGivesResponse("\033_Go=z,i=3,q=2,a=t,f=100,m=0;" + PNG_BASE64 + "\033\\", "");
++
++        assertEnteringStringGivesResponse("\033_Go=z,i=3,a=t,f=100,m=0;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=3;ENOTSUP:unsupported compression\033\\");
++    }
++
++
++    /* Transmitting images (`a=t`). */
++
++    public void testTransmitStoresImageData() {
++        withTerminalSized(10, 5);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=424242,m=0,q=2;" + PNG_BASE64 + "\033\\", "");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(424242));
++    }
++
++    public void testTransmitWithoutImageIdDoesNotStoreImageData() {
++        withTerminalSized(10, 5);
++        assertEnteringStringGivesResponse("\033_Ga=t,f=100,t=d,m=0;" + PNG_BASE64 + "\033\\", "");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(0));
++    }
++
++    public void testTransmitDoesNotPaintScreen() {
++        withTerminalSized(4, 2)
++            .enterString("\033_Ga=t,f=100,t=d,i=1,m=0,q=2;" + PNG_BASE64 + "\033\\")
++            .enterString("ok")
++            .assertLinesAre("ok  ", "    ");
++    }
++
++    public void testTransmitAndDisplayDoesNotCrashWhenBitmapCannotBeCreated() {
++        // The android `BitmapFactory` is stubbed out in unit tests, so the image cannot be decoded.
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=424242,m=0,c=4,r=2;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=424242;EBADPNG:displaying image failed\033\\");
++
++        // The image data is still stored and the screen and cursor are left untouched.
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(424242));
++        assertCursorAt(0, 0);
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    /* Raw pixel data formats (`f=24` and `f=32`). */
++
++    public void testTransmitRawRgbAndRgbaImages() {
++        withTerminalSized(20, 4);
++
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=24,t=d,i=100,s=1,v=1,m=0;" + RGB_BASE64_1X1 + "\033\\",
++            "\033_Gi=100;OK\033\\");
++        assertEquals(3, mTerminal.getKittyImageDataLength(100));
++
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=24,t=d,i=101,s=2,v=2,m=0;" + RGB_BASE64_2X2 + "\033\\",
++            "\033_Gi=101;OK\033\\");
++        assertEquals(12, mTerminal.getKittyImageDataLength(101));
++
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=102,s=1,v=1,m=0;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=102;OK\033\\");
++        assertEquals(4, mTerminal.getKittyImageDataLength(102));
++
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=103,s=2,v=2,m=0;" + RGBA_BASE64_2X2 + "\033\\",
++            "\033_Gi=103;OK\033\\");
++        assertEquals(16, mTerminal.getKittyImageDataLength(103));
++    }
++
++    public void testRawImageDataLengthMustMatchThePixelDimensions() {
++        withTerminalSized(20, 4);
++
++        // `RGB` requires 3 bytes per pixel and `RGBA` requires 4, so data that is too short is
++        // rejected once all of it has been received. Data that is too long is rejected as soon as it
++        // arrives instead, check
++        // `testRawImageWithMoreDataThanTheDeclaredDimensionsIsRejected()`.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=104,s=2,v=2,m=0;" + RGB_BASE64_2X2 + "\033\\",
++            "\033_Gi=104;EINVAL:image data of length 12 does not match the 16 bytes required for pixel dimensions 2x2\033\\");
++
++        // The `s` and `v` keys are required for the raw formats.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=24,t=d,i=104,m=0;" + RGB_BASE64_2X2 + "\033\\",
++            "\033_Gi=104;EINVAL:missing pixel dimensions for image data of length 12\033\\");
++
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=24,t=d,i=104,s=2,m=0;" + RGB_BASE64_2X2 + "\033\\",
++            "\033_Gi=104;EINVAL:missing pixel dimensions for image data of length 12\033\\");
++
++        assertEquals(-1, mTerminal.getKittyImageDataLength(104));
++    }
++
++    public void testRawImageWithoutFormatKeyUsesTheProtocolDefaultFormat() {
++        // The protocol defines `f=32` (raw `RGBA`) as the default if the `f` key is not passed.
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,t=d,i=105,s=1,v=1,m=0;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=105;OK\033\\");
++        assertEquals(4, mTerminal.getKittyImageDataLength(105));
++    }
++
++    public void testRawImageExceedingTheMaxImageDataLengthIsRejected() {
++        withTerminalSized(20, 4);
++
++        // The pixel dimensions are known before the image data is received for the raw formats, so
++        // the limit is checked without having to receive all of the data first. The max pixel
++        // dimensions of `32766x32766` `RGBA` are `4.29GB` of pixel data, which also checks that
++        // calculating the length does not overflow.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=106,s=32766,v=32766,m=0;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=106;ENOSPC:image data exceeds max length " + KittyImage.IMAGE_DATA__MAX_LENGTH + "\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(106));
++    }
++
++    public void testMaxImageDataLengthIsDerivedFromTheMaxBitmapSize() {
++        // The limit must match the largest bitmap the terminal can draw, so that an image that could
++        // have been displayed is not rejected while it is being received. The limit is in bytes of
++        // decoded image data, since the `base64` payload is decoded chunk by chunk instead of being
++        // collected as text and decoded at the end.
++        assertEquals(TerminalBitmap.MAX_BITMAP_SIZE, KittyImage.IMAGE_DATA__MAX_LENGTH);
++        assertTrue(KittyImage.IMAGE_DATA__MAX_LENGTH > 0);
++
++        // A full screen image on a high resolution device must be within the limit, which is
++        // `1080x2400` raw `RGBA` for a portrait device.
++        assertTrue(1080 * 2400 * 4 <= KittyImage.IMAGE_DATA__MAX_LENGTH);
++    }
++
++    /**
++     * Decode a `base64` payload that is split into chunks with {@link KittyImage} directly, so that
++     * the decoded bytes themselves can be checked instead of only their length. The chunks are
++     * processed the same way {@link TerminalEmulator} processes the commands for them.
++     *
++     * @return Returns the decoded image data, or `null` if it was rejected.
++     */
++    private byte[] decodeChunkedPayload(String controlData, String... chunks) {
++        KittyImage kittyImage = null;
++
++        for (int i = 0; i < chunks.length; i++) {
++            boolean isFinalChunk = i == chunks.length - 1;
++            StringBuilder apcArgs = new StringBuilder("G" +
++                (i == 0 ? controlData + "," : "") + "m=" + (isFinalChunk ? 0 : 1) + ";" + chunks[i]);
++
++            KittyImage chunk = new KittyImage(null);
++            int payloadIndex = chunk.readControlData(apcArgs, /* `G` */ 1);
++            assertTrue("The control data of chunk " + i + " was rejected", payloadIndex >= 0);
++
++            if (kittyImage == null) {
++                kittyImage = chunk;
++            } else {
++                kittyImage.readContinuationControlData(chunk);
++            }
++
++            if (!kittyImage.startImage()) return null;
++            for (int index = payloadIndex; index < apcArgs.length(); index++) {
++                if (!kittyImage.readImageChar(apcArgs.charAt(index))) return null;
++            }
++        }
++
++        return kittyImage.finishImage() ? kittyImage.getDecodedImage() : null;
++    }
++
++    public void testChunkBoundariesThatAreNotAMultipleOfFourDecodeToTheSameBytes() {
++        // Each 4 `base64` characters decode to 3 bytes, so a chunk whose length is not a multiple of
++        // 4 leaves bits that must be carried over to the next chunk. The result is compared against
++        // the JDK `base64` decoder as an independent reference implementation.
++        byte[] expected = Base64.getDecoder().decode(PNG_BASE64);
++        assertEquals(PNG_LENGTH, expected.length);
++
++        // The padding is only valid at the very end of the data, so the offsets that would put it in
++        // a chunk that is not the final chunk are excluded, which is checked by
++        // `testBase64PaddingInANonFinalChunkIsRejected()` instead.
++        int paddingIndex = PNG_BASE64.indexOf('=');
++        assertTrue(paddingIndex > 0);
++
++        for (int splitIndex = 1; splitIndex < paddingIndex; splitIndex++) {
++            byte[] decoded = decodeChunkedPayload("a=t,f=100,t=d",
++                PNG_BASE64.substring(0, splitIndex), PNG_BASE64.substring(splitIndex));
++            assertNotNull("Split at index " + splitIndex, decoded);
++            assertTrue("Split at index " + splitIndex, Arrays.equals(expected, decoded));
++        }
++
++        // Three chunks, so that a chunk that is neither the first nor the last carries bits over on
++        // both of its boundaries.
++        for (int splitIndex = 2; splitIndex < paddingIndex; splitIndex++) {
++            byte[] decoded = decodeChunkedPayload("a=t,f=100,t=d",
++                PNG_BASE64.substring(0, 1), PNG_BASE64.substring(1, splitIndex), PNG_BASE64.substring(splitIndex));
++            assertNotNull("Split at indexes 1 and " + splitIndex, decoded);
++            assertTrue("Split at indexes 1 and " + splitIndex, Arrays.equals(expected, decoded));
++        }
++
++        // A chunk of a single character at every offset.
++        for (int splitIndex = 1; splitIndex < paddingIndex; splitIndex++) {
++            byte[] decoded = decodeChunkedPayload("a=t,f=100,t=d",
++                PNG_BASE64.substring(0, splitIndex), PNG_BASE64.substring(splitIndex, splitIndex + 1),
++                PNG_BASE64.substring(splitIndex + 1));
++            assertNotNull("Single character chunk at index " + splitIndex, decoded);
++            assertTrue("Single character chunk at index " + splitIndex, Arrays.equals(expected, decoded));
++        }
++    }
++
++    public void testChunkBoundariesOfRawPixelDataDecodeToTheSameBytes() {
++        byte[] expected = Base64.getDecoder().decode(RGB_BASE64_2X2);
++        assertEquals(12, expected.length);
++
++        // `RGB_BASE64_2X2` has no padding, so every offset can be split at.
++        for (int splitIndex = 1; splitIndex < RGB_BASE64_2X2.length(); splitIndex++) {
++            byte[] decoded = decodeChunkedPayload("a=t,f=24,t=d,s=2,v=2",
++                RGB_BASE64_2X2.substring(0, splitIndex), RGB_BASE64_2X2.substring(splitIndex));
++            assertNotNull("Split at index " + splitIndex, decoded);
++            assertTrue("Split at index " + splitIndex, Arrays.equals(expected, decoded));
++        }
++    }
++
++    public void testChunkBoundariesThroughTheTerminal() {
++        // The same as above, but through the actual commands, which also checks that the image is
++        // stored with the assembled length.
++        int paddingIndex = PNG_BASE64.indexOf('=');
++        for (int splitIndex = 1; splitIndex < paddingIndex; splitIndex++) {
++            withTerminalSized(20, 4);
++            enterString("\033_Ga=t,f=100,t=d,i=400,m=1,q=2;" + PNG_BASE64.substring(0, splitIndex) + "\033\\");
++            assertEnteringStringGivesResponse(
++                "\033_Gm=0,q=2;" + PNG_BASE64.substring(splitIndex) + "\033\\", "");
++            assertEquals("Split at index " + splitIndex, PNG_LENGTH, mTerminal.getKittyImageDataLength(400));
++        }
++
++        for (int splitIndex = 1; splitIndex < RGBA_BASE64_2X2.indexOf('='); splitIndex++) {
++            withTerminalSized(20, 4);
++            enterString("\033_Ga=t,f=32,t=d,i=401,s=2,v=2,m=1,q=2;" + RGBA_BASE64_2X2.substring(0, splitIndex) + "\033\\");
++            enterString("\033_Gm=0,q=2;" + RGBA_BASE64_2X2.substring(splitIndex) + "\033\\");
++            assertEquals("Split at index " + splitIndex, 16, mTerminal.getKittyImageDataLength(401));
++        }
++    }
++
++    public void testBase64PaddingInANonFinalChunkIsRejected() {
++        withTerminalSized(20, 4);
++
++        // The padding is only valid at the very end of the `base64` data, so a chunk that is not the
++        // final chunk must not contain any.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=402,s=1,v=1,m=1;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=402;EBADDATA:base64 padding in a chunk that is not the final chunk\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(402));
++
++        // The same data is accepted if it is the final chunk.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=402,s=1,v=1,m=0;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=402;OK\033\\");
++        assertEquals(4, mTerminal.getKittyImageDataLength(402));
++    }
++
++    public void testBase64DataAfterThePaddingIsRejected() {
++        withTerminalSized(20, 4);
++
++        // Within a single chunk.
++        assertEnteringStringGivesResponse("\033_Ga=t,f=24,t=d,i=403,s=1,v=1,m=0;QQ==QQ==\033\\",
++            "\033_Gi=403;EBADDATA:base64 data after the padding\033\\");
++
++        // And across chunks, where the first chunk ended with the padding.
++        enterString("\033_Ga=t,f=24,t=d,i=403,s=1,v=1,m=1;AQI\033\\");
++        assertEnteringStringGivesResponse("\033_Gm=0;D" + "\033\\", "\033_Gi=403;OK\033\\");
++    }
++
++    public void testInvalidBase64InAnyChunkIsRejected() {
++        withTerminalSized(20, 4);
++
++        // The strict validation must be kept for every chunk, not only the final one.
++        assertEnteringStringGivesResponse("\033_Ga=t,f=100,t=d,i=404,m=1;AA!A\033\\",
++            "\033_Gi=404;EBADDATA:invalid base64 image data\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(404));
++
++        // A total number of characters that leaves a single character in the final quad.
++        enterString("\033_Ga=t,f=100,t=d,i=404,m=1;AAAA\033\\");
++        assertEnteringStringGivesResponse("\033_Gm=0;A\033\\",
++            "\033_Gi=404;EBADDATA:invalid base64 image data\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(404));
++    }
++
++    public void testRawImageWithMoreDataThanTheDeclaredDimensionsIsRejected() {
++        withTerminalSized(20, 4);
++
++        // The extra data is rejected as soon as it arrives, so that the memory for it is never
++        // allocated for an image that cannot be displayed anyway.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=24,t=d,i=405,s=2,v=2,m=0;" + RGBA_BASE64_2X2 + "\033\\",
++            "\033_Gi=405;EINVAL:image data exceeds the 12 bytes required for pixel dimensions 2x2\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(405));
++    }
++
++    public void testRawImageMultiChunkTransmitAssemblesPayload() {
++        withTerminalSized(20, 4);
++
++        // `RGB_BASE64_2X2` split at 8 characters, which is a multiple of 4 as required.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=24,t=d,i=107,s=2,v=2,m=1;" + RGB_BASE64_2X2.substring(0, 8) + "\033\\", "");
++        assertEnteringStringGivesResponse(
++            "\033_Gm=0;" + RGB_BASE64_2X2.substring(8) + "\033\\", "\033_Gi=107;OK\033\\");
++        assertEquals(12, mTerminal.getKittyImageDataLength(107));
++    }
++
++
++    public void testTransmitAndDisplayWithOnlyColumnsDoesNotHang() {
++        // A `c` key without an `r` key results in the aspect ratio of the image being preserved,
++        // which requires the image dimensions to be known.
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=1,m=0,c=4;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=1;EBADPNG:displaying image failed\033\\");
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=1,m=0,r=2;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=1;EBADPNG:displaying image failed\033\\");
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=1,m=0;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=1;EBADPNG:displaying image failed\033\\");
++    }
++
++
++    /* Chunked transmission (`m=1`/`m=0`). */
++
++    public void testMultiChunkTransmitAssemblesPayload() {
++        withTerminalSized(20, 4);
++
++        // No response and nothing stored until the final chunk is received.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=7,m=1,q=2;" + PNG_BASE64_CHUNK_0 + "\033\\", "");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(7));
++
++        assertEnteringStringGivesResponse("\033_Gm=0,q=2;" + PNG_BASE64_CHUNK_1 + "\033\\", "");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(7));
++    }
++
++    public void testMultiChunkTransmitRespondsOnlyAfterFinalChunk() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=7,m=1;" + PNG_BASE64_CHUNK_0 + "\033\\", "");
++        assertEnteringStringGivesResponse(
++            "\033_Gm=0;" + PNG_BASE64_CHUNK_1 + "\033\\", "\033_Gi=7;OK\033\\");
++    }
++
++    public void testMultiChunkTransmitWithoutFinalChunkIsNotProcessed() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=7,m=1;" + PNG_BASE64_CHUNK_0 + "\033\\", "");
++
++        // The image is never completed, so it is never stored and no response is ever sent.
++        assertEquals(-1, mTerminal.getKittyImageDataLength(7));
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++        assertEquals("", mOutput.getOutputAndClear());
++    }
++
++    public void testInterleavedTextDuringChunkedTransferDoesNotCorruptState() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=7,m=1,q=2;" + PNG_BASE64_CHUNK_0 + "\033\\");
++
++        // Printing text between the chunks of an image is a protocol violation, but the text must
++        // still be printed and the image must still be received correctly.
++        enterString("hello");
++        enterString("\033_Gm=0,q=2;" + PNG_BASE64_CHUNK_1 + "\033\\");
++
++        assertLinesAre("hello               ", "                    ",
++            "                    ", "                    ");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(7));
++        assertEquals("", mOutput.getOutputAndClear());
++    }
++
++    public void testInterleavedEscapeSequenceDuringChunkedTransferDoesNotCorruptState() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=7,m=1,q=2;" + PNG_BASE64_CHUNK_0 + "\033\\");
++
++        // A `CSI` sequence, an unsupported `APC` command and an `OSC` command between the chunks.
++        enterString("\033[2;3H\033_unrelated\033\\\033]0;title\033\\");
++        enterString("\033_Gm=0,q=2;" + PNG_BASE64_CHUNK_1 + "\033\\");
++
++        assertCursorAt(1, 2);
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(7));
++        assertEquals("", mOutput.getOutputAndClear());
++    }
++
++    public void testNewCommandDuringChunkedTransferDropsIncompleteImage() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=7,m=1,q=2;" + PNG_BASE64_CHUNK_0 + "\033\\");
++
++        // A command that passes the `a` key is always a new command, never a continuation chunk.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=8,m=0,q=2;" + PNG_BASE64 + "\033\\", "");
++
++        assertEquals(-1, mTerminal.getKittyImageDataLength(7));
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(8));
++    }
++
++    public void testContinuationChunkWithUnexpectedKeysIgnoresThemGracefully() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=7,m=1,q=2;" + PNG_BASE64_CHUNK_0 + "\033\\");
++
++        // A continuation chunk that re-passes keys is a protocol violation. Since it passes the `a`
++        // key it is treated as a new command, which drops the incomplete image, and the payload of
++        // the new command is not valid image data on its own. The `f` key is not passed either, so
++        // the protocol default of raw `RGBA` pixel data applies, whose dimensions are missing.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,i=999,m=0;" + PNG_BASE64_CHUNK_1 + "\033\\",
++            "\033_Gi=999;EINVAL:missing pixel dimensions for image data of length 40\033\\");
++
++        assertEquals(-1, mTerminal.getKittyImageDataLength(7));
++        assertEquals(-1, mTerminal.getKittyImageDataLength(999));
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testContinuationChunkWithoutPendingImageIsIgnored() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse("\033_Gm=0,q=2;" + PNG_BASE64 + "\033\\", "");
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++
++    /* Invalid payloads and control data. */
++
++    public void testInvalidBase64PayloadRespondsError() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=9,m=0;AA!AAAAA\033\\",
++            "\033_Gi=9;EBADDATA:invalid base64 image data\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(9));
++
++        // A `base64` string of a length that cannot encode any byte is invalid as well.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=9,m=0;AAAAA\033\\",
++            "\033_Gi=9;EBADDATA:invalid base64 image data\033\\");
++
++        // An empty payload cannot be decoded into an image.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=9,m=0;\033\\",
++            "\033_Gi=9;EBADDATA:empty image data\033\\");
++    }
++
++    public void testInvalidBase64PaddingIsRejected() {
++        withTerminalSized(20, 4);
++
++        // More than two padding characters, and a total length that is not a multiple of four.
++        assertEnteringStringGivesResponse("\033_Ga=t,f=24,t=d,i=9,s=1,v=1,m=0;QQ====\033\\",
++            "\033_Gi=9;EBADDATA:invalid base64 image data\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=t,f=24,t=d,i=9,s=1,v=1,m=0;QQ=\033\\",
++            "\033_Gi=9;EBADDATA:invalid base64 image data\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=t,f=24,t=d,i=9,s=1,v=1,m=0;=\033\\",
++            "\033_Gi=9;EBADDATA:invalid base64 image data\033\\");
++
++        // Valid padding, and the unpadded form which clients are allowed to send.
++        assertEnteringStringGivesResponse("\033_Ga=t,f=32,t=d,i=9,s=1,v=1,m=0;" + RGBA_BASE64_1X1 + "\033\\",
++            "\033_Gi=9;OK\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=t,f=32,t=d,i=9,s=1,v=1,m=0;AQIDBA\033\\",
++            "\033_Gi=9;OK\033\\");
++    }
++
++    public void testMalformedControlDataIsRejected() {
++        withTerminalSized(20, 4);
++
++        // A key without a `=` and a value. The image id was read before the malformed key, so it
++        // can be used to match the error response with the command.
++        assertEnteringStringGivesResponse("\033_Ga=t,i=10,X;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=10;EINVAL:malformed control data\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(10));
++
++        // The remaining keys are read even if the malformed key comes before them.
++        assertEnteringStringGivesResponse("\033_GX,i=10;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=10;EINVAL:malformed control data\033\\");
++        assertEnteringStringGivesResponse("\033_GX,i=10,q=2;" + PNG_BASE64 + "\033\\", "");
++
++        // A key with an empty value.
++        assertEnteringStringGivesResponse("\033_Ga=t,i=10,c=;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=10;EINVAL:invalid columns\033\\");
++
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testUnknownActionRespondsError() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse("\033_Ga=X,i=11;\033\\",
++            "\033_Gi=11;ENOTSUP:unsupported action\033\\");
++
++        // The `a=f` (frame), `a=a` (animate) and `a=c` (compose) actions are valid protocol actions,
++        // but are not supported.
++        assertEnteringStringGivesResponse("\033_Ga=f,i=11;\033\\",
++            "\033_Gi=11;ENOTSUP:unsupported action\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=a,i=11;\033\\",
++            "\033_Gi=11;ENOTSUP:unsupported action\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=c,i=11;\033\\",
++            "\033_Gi=11;ENOTSUP:unsupported action\033\\");
++
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++
++    /* Displaying an already transmitted image (`a=p`). */
++
++    public void testPutUsesTheStoredImageWithoutRetransmittingIt() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=200,m=0,q=2;" + PNG_BASE64 + "\033\\");
++
++        // The image data is not sent again, so a failure to display it can only come from the stored
++        // image being looked up and used. Creating the bitmap always fails in unit tests.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=200,p=1,c=4,r=2,z=0,C=1\033\\",
++            "\033_Gi=200;EBADPNG:displaying image failed\033\\");
++
++        // The stored image is kept so that it can be displayed again.
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(200));
++    }
++
++    public void testPutForUnknownImageIdRespondsError() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse("\033_Ga=p,i=201,p=1,c=4,r=2,C=1\033\\",
++            "\033_Gi=201;ENOENT:no image transmitted for image id\033\\");
++
++        // The image data is freed by a `d=I` delete, after which it cannot be displayed again.
++        enterString("\033_Ga=t,f=100,t=d,i=201,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        enterString("\033_Ga=d,d=I,i=201,q=2\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=201,p=1,C=1\033\\",
++            "\033_Gi=201;ENOENT:no image transmitted for image id\033\\");
++    }
++
++    public void testPutWithoutImageIdIsIgnored() {
++        withTerminalSized(20, 4);
++        // No response can be sent without an image id, so only check that nothing breaks.
++        assertEnteringStringGivesResponse("\033_Ga=p,p=1,c=4,r=2,C=1\033\\", "");
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    /* Source rectangles (`x=`, `y=`, `w=` and `h=`). */
++
++    public void testSourceRectangleWithinTheImageIsAccepted() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=32,t=d,i=300,s=2,v=2,m=0,q=2;" + RGBA_BASE64_2X2 + "\033\\");
++
++        // Creating the bitmap always fails in unit tests, so reaching `EBADPNG` means the source
++        // rectangle passed validation and the placement was attempted.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=300,p=1,x=0,y=0,w=1,h=1,c=1,r=1,C=1\033\\",
++            "\033_Gi=300;EBADPNG:displaying image failed\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=300,p=1,x=1,y=1,w=1,h=1,c=1,r=1,C=1\033\\",
++            "\033_Gi=300;EBADPNG:displaying image failed\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=300,p=1,x=0,y=0,w=2,h=2,c=2,r=2,C=1\033\\",
++            "\033_Gi=300;EBADPNG:displaying image failed\033\\");
++
++        // The `w` and `h` keys default to the rest of the image after the `x` and `y` offset.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=300,p=1,x=1,y=1,c=1,r=1,C=1\033\\",
++            "\033_Gi=300;EBADPNG:displaying image failed\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=300,p=1,x=1,c=1,r=2,C=1\033\\",
++            "\033_Gi=300;EBADPNG:displaying image failed\033\\");
++    }
++
++    public void testSourceRectangleOutsideTheImageIsRejected() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=32,t=d,i=301,s=2,v=2,m=0,q=2;" + RGBA_BASE64_2X2 + "\033\\");
++
++        // The width extends past the right edge of the image.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=301,p=1,x=1,y=0,w=2,h=1,c=1,r=1,C=1\033\\",
++            "\033_Gi=301;EINVAL:source rectangle x 1 and width 2 exceed image width 2\033\\");
++
++        // The height extends past the bottom edge of the image.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=301,p=1,x=0,y=1,w=1,h=2,c=1,r=1,C=1\033\\",
++            "\033_Gi=301;EINVAL:source rectangle y 1 and height 2 exceed image height 2\033\\");
++
++        // The offset itself is outside the image.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=301,p=1,x=2,y=0,c=1,r=1,C=1\033\\",
++            "\033_Gi=301;EINVAL:source rectangle x 2 is outside image width 2\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=301,p=1,x=0,y=2,c=1,r=1,C=1\033\\",
++            "\033_Gi=301;EINVAL:source rectangle y 2 is outside image height 2\033\\");
++
++        // A source rectangle far larger than the image.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=301,p=1,x=0,y=0,w=100,h=100,c=4,r=4,C=1\033\\",
++            "\033_Gi=301;EINVAL:source rectangle x 0 and width 100 exceed image width 2\033\\");
++
++        // The image is not deleted by a rejected placement.
++        assertEquals(16, mTerminal.getKittyImageDataLength(301));
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testSourceRectangleIsValidatedForTransmitAndDisplayAsWell() {
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=24,t=d,i=302,s=2,v=2,x=1,y=0,w=2,h=1,c=1,r=1,m=0;" + RGB_BASE64_2X2 + "\033\\",
++            "\033_Gi=302;EINVAL:source rectangle x 1 and width 2 exceed image width 2\033\\");
++
++        // The image is still transmitted and stored even though the placement was rejected.
++        assertEquals(12, mTerminal.getKittyImageDataLength(302));
++    }
++
++    public void testSourceRectangleKeyValuesAreValidated() {
++        withTerminalSized(20, 4);
++
++        // The `w` and `h` keys cannot be `0`, since a source rectangle must cover at least one pixel.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=303,w=0\033\\",
++            "\033_Gi=303;EINVAL:invalid source rectangle width\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=303,h=0\033\\",
++            "\033_Gi=303;EINVAL:invalid source rectangle height\033\\");
++
++        // Negative and out of range values.
++        assertEnteringStringGivesResponse("\033_Ga=p,i=303,x=-1\033\\",
++            "\033_Gi=303;EINVAL:invalid source rectangle x\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=303,y=99999\033\\",
++            "\033_Gi=303;EINVAL:invalid source rectangle y\033\\");
++    }
++
++    public void testSourceRectangleIsNotValidatedIfTheImageDimensionsAreNotKnown() {
++        // A `PNG` image can be transmitted without the `s` and `v` keys, in which case its dimensions
++        // are only known once it has been decoded, so the source rectangle can only be validated
++        // against the bitmap while creating it, which always fails in unit tests.
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=304,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=p,i=304,p=1,x=0,y=0,w=100,h=100,c=4,r=4,C=1\033\\",
++            "\033_Gi=304;EBADPNG:displaying image failed\033\\");
++    }
++
++
++    public void testPutDoesNotMoveTheCursorForCursorMovementPolicyOne() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=202,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        enterString("\033[2;3H");
++        assertCursorAt(1, 2);
++
++        // This is the sequence herdr sends, which positions the cursor itself beforehand.
++        enterString("\033_Ga=p,i=202,p=1,c=4,r=2,z=0,C=1,q=2\033\\");
++        assertCursorAt(1, 2);
++        assertEquals("", mOutput.getOutputAndClear());
++    }
++
++    public void testUnknownKeysAreIgnored() {
++        withTerminalSized(20, 4);
++
++        // The `z` (z-index), `U` (unicode placeholder), `X` and `Y` (cell pixel offset) keys are
++        // ignored, as are keys that are not part of the protocol at all.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=12,m=0,z=1,U=1,X=3,Y=4,Z=9;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=12;OK\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(12));
++
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testUnsupportedTransmissionMediumsAndCompressionRespondError() {
++        withTerminalSized(20, 4);
++
++        // Reading image data from a file, a temporary file or shared memory is not supported.
++        assertEnteringStringGivesResponse("\033_Ga=T,f=100,t=f,i=13,m=0;L3RtcC9pbWc=\033\\",
++            "\033_Gi=13;ENOTSUP:unsupported transmission medium\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=T,f=100,t=t,i=13,m=0;L3RtcC9pbWc=\033\\",
++            "\033_Gi=13;ENOTSUP:unsupported transmission medium\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=T,f=100,t=s,i=13,m=0;L3RtcC9pbWc=\033\\",
++            "\033_Gi=13;ENOTSUP:unsupported transmission medium\033\\");
++
++        // `zlib` compressed image data is not supported.
++        assertEnteringStringGivesResponse("\033_Ga=T,f=100,t=d,o=z,i=13,m=0;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=13;ENOTSUP:unsupported compression\033\\");
++
++        // An image format that is not part of the protocol at all.
++        assertEnteringStringGivesResponse("\033_Ga=T,f=50,t=d,i=13,m=0;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=13;EINVAL:invalid image format\033\\");
++
++        assertEquals(-1, mTerminal.getKittyImageDataLength(13));
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testImageIdRangeIsValidated() {
++        withTerminalSized(20, 4);
++
++        // Image ids are 32-bit unsigned integers, so the max value is accepted.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=4294967295,m=0;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=4294967295;OK\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(4294967295L));
++
++        // One more than the max value is rejected. No response is sent since the image id required
++        // to match the response with the command could not be read.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=4294967296,m=0;" + PNG_BASE64 + "\033\\", "");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(4294967296L));
++
++        // A value with more digits than any 32-bit unsigned integer must not overflow.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=99999999999999999999,m=0;" + PNG_BASE64 + "\033\\", "");
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=100,t=d,i=-1,m=0;" + PNG_BASE64 + "\033\\", "");
++
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testExtremePlacementSizeIsRejected() {
++        withTerminalSized(20, 4);
++
++        // The x and y coordinates of a bitmap cell are stored in 12 bits each, so a placement
++        // cannot be larger than `4095` cells in either direction.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=14,m=0,c=4096,r=1;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=14;EINVAL:invalid columns\033\\");
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=14,m=0,c=1,r=99999;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=14;EINVAL:invalid rows\033\\");
++
++        // A placement that is within the limits but far larger than the screen and the max bitmap
++        // size must be handled without crashing.
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=100,t=d,i=14,m=0,c=4095,r=4095;" + PNG_BASE64 + "\033\\",
++            "\033_Gi=14;EBADPNG:displaying image failed\033\\");
++
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testSingleCommandWithLargeImageDataIsSupported() {
++        // The protocol recommends that clients split the image data into chunks of at most 4096
++        // bytes, but that is not a requirement, and a client may send an entire image with a single
++        // command. The image data is decoded as it is received, so the size is not limited.
++        // This is `128x128` raw `RGBA`, which is `65536` bytes of image data and `87384` characters
++        // of `base64`, far more than the args buffer of a command can hold.
++        StringBuilder payload = new StringBuilder();
++        for (int i = 0; i < 21845; i++) {
++            payload.append("AAAA");
++        }
++        payload.append("AA==");
++        assertEquals(87384, payload.length());
++
++        withTerminalSized(20, 4);
++        assertEnteringStringGivesResponse(
++            "\033_Ga=t,f=32,t=d,i=500,s=128,v=128,m=0;" + payload + "\033\\",
++            "\033_Gi=500;OK\033\\");
++        assertEquals(128 * 128 * 4, mTerminal.getKittyImageDataLength(500));
++
++        // Nothing of the image data was printed on the terminal.
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testUnterminatedCommandWithLargeImageDataDoesNotPrintOnScreen() {
++        withTerminalSized(4, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=15,m=0,q=2;");
++
++        // The command is never terminated with `ESC \`, so all of the data is received as the image
++        // data of the command and must not be printed as text.
++        StringBuilder payload = new StringBuilder();
++        for (int i = 0; i < 1000; i++) {
++            payload.append('A');
++        }
++        for (int i = 0; i < 70; i++) {
++            enterString(payload.toString());
++        }
++
++        assertLinesAre("    ", "    ", "    ", "    ");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(15));
++        assertEquals("", mOutput.getOutputAndClear());
++
++        // The terminal is not left in a broken state once the command is terminated.
++        enterString("\033\\");
++        enterString("ok").assertLinesAre("ok  ", "    ", "    ", "    ");
++    }
++
++    public void testCommandWithControlDataLongerThanTheMaxLengthIsDiscarded() {
++        withTerminalSized(4, 4);
++
++        // The control data of a command is stored in the args buffer, so a command that never sends
++        // the `;` that ends it is discarded instead of being printed as text.
++        StringBuilder controlData = new StringBuilder("\033_G");
++        for (int i = 0; i < 1000; i++) {
++            controlData.append("a=t,");
++        }
++        enterString(controlData.toString());
++
++        assertLinesAre("    ", "    ", "    ", "    ");
++        assertEquals("", mOutput.getOutputAndClear());
++
++        // The rest of the command is discarded as well, including a payload.
++        enterString(";AAAAAAAA\033\\");
++        enterString("ok").assertLinesAre("ok  ", "    ", "    ", "    ");
++    }
++
++
++    /* Deleting images (`a=d`). */
++
++    public void testDeleteWithoutDeleteModeRespondsOk() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=16,m=0,q=2;" + PNG_BASE64 + "\033\\");
++
++        // The `d` key defaults to `d=a`, which only deletes placements and keeps the image data.
++        assertEnteringStringGivesResponse("\033_Ga=d,i=16\033\\", "\033_Gi=16;OK\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(16));
++
++        // This is what the herdr-browser plugin sends.
++        assertEnteringStringGivesResponse("\033_Ga=d,i=16,q=2\033\\", "");
++    }
++
++    /**
++     * Create a placement of a kitty graphics image directly instead of by sending an `a=T` or `a=p`
++     * command, since the android `Bitmap` class required to create one is not available in unit
++     * tests. The {@link TerminalBitmap} is created without a bitmap, which is enough to cover
++     * everything that operates on placements after they have been created.
++     *
++     * @param bitmapNum The bitmap number to create the placement with, which must not already be in
++     *                  use, so the placements must be created with `0`, `1`, `2`, ... in order.
++     * @param isKittyImage Whether the placement is of a kitty graphics image, so that a sixel or
++     *                     iTerm image can be created as well.
++     */
++    private void addPlacement(int bitmapNum, boolean isKittyImage, long imageId, long placementId,
++                              int row, int column, int columns) {
++        TerminalBuffer screen = mTerminal.getScreen();
++
++        TerminalBitmap terminalBitmap = new TerminalBitmap(null, bitmapNum, /* bitmap */ null,
++            INITIAL_CELL_WIDTH_PIXELS, INITIAL_CELL_HEIGHT_PIXELS, /* scrollLines */ 1,
++            new int[] {1, columns});
++        if (isKittyImage) {
++            terminalBitmap.setKittyImage(imageId, placementId);
++        }
++        screen.addTerminalBitmap(terminalBitmap);
++
++        for (int i = 0; i < columns; i++) {
++            screen.setChar(column + i, row, '+', TextStyle.encodeTerminalBitmap(bitmapNum, i, 0));
++        }
++    }
++
++    /** Whether a {@link TerminalBitmap} is still loaded for a bitmap number. */
++    private boolean hasBitmap(int bitmapNum) {
++        return mTerminal.getScreen().getTerminalBitmap(TextStyle.encodeTerminalBitmap(bitmapNum, 0, 0)) != null;
++    }
++
++    /** Whether the row still contains any {@link TerminalBitmap} cell. */
++    private boolean hasBitmapInRow(int row) {
++        TerminalBuffer screen = mTerminal.getScreen();
++        return screen.mLines[screen.externalToInternalRow(row)].mHasTerminalBitmap;
++    }
++
++    public void testDeleteKittyImagePlacementsClearsTheCellsOfThePlacements() {
++        withTerminalSized(6, 4);
++
++        addPlacement(/* bitmapNum */ 0, /* isKittyImage */ true, /* imageId */ 1, /* placementId */ 1, /* row */ 0, /* column */ 0, /* columns */ 2);
++        addPlacement(1, true, 1, 2, 1, 0, 2);
++        addPlacement(2, true, 2, 1, 2, 0, 2);
++        // A sixel or iTerm image, which a kitty graphics delete must never remove.
++        addPlacement(3, false, 0, 0, 3, 0, 2);
++
++        assertLinesAre("++    ", "++    ", "++    ", "++    ");
++        assertTrue(hasBitmapInRow(0));
++
++        // Only the placement of the placement id passed with the `p` key is deleted.
++        mTerminal.getScreen().deleteKittyImagePlacements(1, 2);
++        assertLinesAre("++    ", "      ", "++    ", "++    ");
++        assertTrue(hasBitmap(0));
++        assertFalse(hasBitmap(1));
++        assertTrue(hasBitmap(2));
++        assertTrue(hasBitmap(3));
++        assertTrue(hasBitmapInRow(0));
++        assertFalse(hasBitmapInRow(1));
++
++        // All the placements of the image are deleted if the `p` key is not passed.
++        mTerminal.getScreen().deleteKittyImagePlacements(1, KittyImage.PLACEMENT_ID__NONE);
++        assertLinesAre("      ", "      ", "++    ", "++    ");
++        assertFalse(hasBitmap(0));
++        assertTrue(hasBitmap(2));
++        assertTrue(hasBitmap(3));
++        assertFalse(hasBitmapInRow(0));
++
++        // Deleting all the kitty graphics placements must not remove the sixel or iTerm image.
++        mTerminal.getScreen().deleteAllKittyImagePlacements();
++        assertLinesAre("      ", "      ", "      ", "++    ");
++        assertFalse(hasBitmap(2));
++        assertTrue(hasBitmap(3));
++        assertTrue(hasBitmapInRow(3));
++    }
++
++    /*
++     * The cursor movement after an image.
++     *
++     * The android `Bitmap` class is not available in unit tests, so an image is never actually placed
++     * and `TerminalEmulator.moveCursorAfterTerminalBitmap()` is never reached through a command.
++     * It is called directly with the cursor delta a placement would have returned instead, which is
++     * the number of rows the image covers as the first value and the number of columns as the second.
++     */
++
++    public void testCursorAfterImageThatEndsExactlyAtTheLastColumn() {
++        // An image that ends exactly at the last column of the screen fits on the last row it covers,
++        // so the cursor must be left on that row at the column after the image, which is the column
++        // past the end of the screen. Note that the condition for this was `col < mColumns - 1` in the
++        // sixel and iTerm image code this is shared with, which treated such an image as not fitting.
++        withTerminalSized(56, 20);
++
++        // A single row image in the columns 53 and 54 of a 56 column screen ends at the last column.
++        placeCursorAndAssert(2, 53);
++        mTerminal.moveCursorAfterTerminalBitmap(new int[] {1, 2});
++        assertCursorAt(2, 55);
++
++        // A two row image ends on the row below the row it started on.
++        placeCursorAndAssert(8, 53);
++        mTerminal.moveCursorAfterTerminalBitmap(new int[] {2, 2});
++        assertCursorAt(9, 55);
++    }
++
++    public void testCursorAfterImageThatDoesNotFitOnTheLastColumn() {
++        // An image that ends past the last column of the screen does not fit, so the cursor is wrapped
++        // to the first column of the row after the image.
++        withTerminalSized(56, 20);
++
++        // A single row image in the columns 54 and 55 of a 56 column screen ends past the last column.
++        placeCursorAndAssert(2, 54);
++        mTerminal.moveCursorAfterTerminalBitmap(new int[] {1, 2});
++        assertCursorAt(3, 0);
++
++        placeCursorAndAssert(8, 54);
++        mTerminal.moveCursorAfterTerminalBitmap(new int[] {2, 2});
++        assertCursorAt(10, 0);
++    }
++
++    public void testCursorAfterImageThatEndsBeforeTheLastColumn() {
++        // The common case, where the cursor is left on the last row the image covers.
++        withTerminalSized(56, 20);
++
++        placeCursorAndAssert(2, 0);
++        mTerminal.moveCursorAfterTerminalBitmap(new int[] {1, 4});
++        assertCursorAt(2, 4);
++
++        placeCursorAndAssert(8, 10);
++        mTerminal.moveCursorAfterTerminalBitmap(new int[] {3, 4});
++        assertCursorAt(10, 14);
++    }
++
++    public void testUnreferencedTerminalBitmapsAreReleasedWhenTheirCellsAreOverwritten() {
++        // A placement that displays a new image at the position of a previous one overwrites its
++        // cells, which leaves the bitmap of the previous one unreferenced and it must be released
++        // without waiting for the throttled garbage collection, otherwise a client that streams a
++        // pane at frame rate keeps every frame in memory.
++        withTerminalSized(6, 3);
++        TerminalBuffer screen = mTerminal.getScreen();
++
++        addPlacement(/* bitmapNum */ 0, /* isKittyImage */ true, /* imageId */ 1, /* placementId */ 1, /* row */ 0, /* column */ 0, /* columns */ 2);
++        addPlacement(1, true, 1, 2, 1, 0, 2);
++        addPlacement(2, false, 0, 0, 2, 0, 2);
++        assertTrue(hasBitmap(0));
++        assertTrue(hasBitmap(1));
++        assertTrue(hasBitmap(2));
++
++        // Nothing is released while every bitmap is still referenced by a cell.
++        Set<Integer> bitmapNums = new HashSet<>(Arrays.asList(0, 1, 2));
++        screen.releaseUnreferencedTerminalBitmaps(bitmapNums);
++        assertTrue(hasBitmap(0));
++        assertTrue(hasBitmap(1));
++        assertTrue(hasBitmap(2));
++
++        // Overwrite the cells of the first placement, like a new placement at the same position does.
++        screen.setChar(0, 0, 'a', TextStyle.NORMAL);
++        screen.setChar(1, 0, 'b', TextStyle.NORMAL);
++
++        screen.releaseUnreferencedTerminalBitmaps(new HashSet<>(Arrays.asList(0, 1, 2)));
++        assertFalse(hasBitmap(0));
++        assertTrue(hasBitmap(1));
++        assertTrue(hasBitmap(2));
++
++        // A `null` or empty set of candidates is a no operation.
++        screen.releaseUnreferencedTerminalBitmaps(null);
++        screen.releaseUnreferencedTerminalBitmaps(new HashSet<Integer>());
++        assertTrue(hasBitmap(1));
++        assertTrue(hasBitmap(2));
++    }
++
++    public void testReferencedTerminalBitmapsInTheTranscriptAreNotReleased() {
++        // A bitmap that is only referenced by a row that has scrolled into the transcript must not be
++        // released, since it is still drawn when the transcript is scrolled back to.
++        withTerminalSized(6, 2);
++        addPlacement(0, true, 1, 1, 0, 0, 2);
++        assertTrue(hasBitmap(0));
++
++        // Scroll the placement off the screen and into the transcript.
++        enterString("\033[2;1H\r\n\r\n");
++        assertTrue(mTerminal.getScreen().getActiveTranscriptRows() > 0);
++
++        mTerminal.getScreen().releaseUnreferencedTerminalBitmaps(new HashSet<>(Arrays.asList(0)));
++        assertTrue(hasBitmap(0));
++    }
++
++    public void testDeleteAllKittyImagePlacementsDeletesPlacementsWithoutAnImageId() {
++        // A placement created by a command that did not pass the `i` key can only be deleted with a
++        // `d=a` or `d=A` delete, so it must not be treated as a placement of a non kitty image.
++        withTerminalSized(6, 2);
++        addPlacement(0, true, KittyImage.IMAGE_ID__NONE, KittyImage.PLACEMENT_ID__NONE, 0, 0, 2);
++        addPlacement(1, false, 0, 0, 1, 0, 2);
++        assertLinesAre("++    ", "++    ");
++
++        mTerminal.getScreen().deleteAllKittyImagePlacements();
++        assertLinesAre("      ", "++    ");
++        assertFalse(hasBitmap(0));
++        assertTrue(hasBitmap(1));
++    }
++
++    public void testDeleteAllKittyImagePlacementsWithoutAnyPlacementDoesNothing() {
++        withTerminalSized(6, 2);
++        addPlacement(0, false, 0, 0, 0, 0, 2);
++        assertLinesAre("++    ", "      ");
++
++        mTerminal.getScreen().deleteAllKittyImagePlacements();
++        mTerminal.getScreen().deleteKittyImagePlacements(1, 1);
++        assertLinesAre("++    ", "      ");
++        assertTrue(hasBitmap(0));
++    }
++
++    public void testDeleteByIdKeepsOrFreesImageData() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=17,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        enterString("\033_Ga=t,f=100,t=d,i=18,m=0,q=2;" + PNG_BASE64 + "\033\\");
++
++        // The lowercase `d=i` only deletes the placements of the image and keeps its data.
++        assertEnteringStringGivesResponse("\033_Ga=d,d=i,i=17\033\\", "\033_Gi=17;OK\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(17));
++
++        // The uppercase `d=I` also frees the image data, and only for the image id passed.
++        assertEnteringStringGivesResponse("\033_Ga=d,d=I,i=17\033\\", "\033_Gi=17;OK\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(17));
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(18));
++    }
++
++    public void testDeleteAllFreesImageDataOnlyForUppercaseDeleteMode() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=19,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        enterString("\033_Ga=t,f=100,t=d,i=20,m=0,q=2;" + PNG_BASE64 + "\033\\");
++
++        assertEnteringStringGivesResponse("\033_Ga=d,d=a,i=19\033\\", "\033_Gi=19;OK\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(19));
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(20));
++
++        assertEnteringStringGivesResponse("\033_Ga=d,d=A,i=19\033\\", "\033_Gi=19;OK\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(19));
++        assertEquals(-1, mTerminal.getKittyImageDataLength(20));
++    }
++
++    public void testDeleteOfUnknownImageIdRespondsOk() {
++        withTerminalSized(20, 4);
++
++        // Deleting an image that does not exist is not an error as per the protocol.
++        assertEnteringStringGivesResponse("\033_Ga=d,d=i,i=21\033\\", "\033_Gi=21;OK\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=d,d=I,i=21\033\\", "\033_Gi=21;OK\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=d,d=i,i=21,q=2\033\\", "");
++
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testDeleteByIdWithoutImageIdRespondsError() {
++        withTerminalSized(20, 4);
++        // No response can be sent without an image id, so only check that nothing breaks.
++        assertEnteringStringGivesResponse("\033_Ga=d,d=i\033\\", "");
++        enterString("ok").assertLinesAre("ok                  ", "                    ",
++            "                    ", "                    ");
++    }
++
++    public void testUnsupportedDeleteModeRespondsError() {
++        withTerminalSized(20, 4);
++
++        // The delete modes that require image numbers, placement ids or coordinates.
++        assertEnteringStringGivesResponse("\033_Ga=d,d=n,i=22\033\\",
++            "\033_Gi=22;ENOTSUP:unsupported delete mode\033\\");
++        assertEnteringStringGivesResponse("\033_Ga=d,d=z,i=22\033\\",
++            "\033_Gi=22;ENOTSUP:unsupported delete mode\033\\");
++    }
++
++
++    /* The command sequences of actual clients. */
++
++    public void testHerdrCommandSequence() {
++        // The exact sequences the herdr client sends, which transmits an image once and then
++        // displays it again for every frame with an `a=p` command. Every command passes `q=2`, so the
++        // terminal must stay completely silent, and the cursor is positioned with `CUP` before every
++        // placement, which `C=1` requires to be left alone.
++        withTerminalSized(20, 6);
++
++        // Transmit, in two chunks like herdr does for image data larger than one chunk.
++        enterString("\033_Ga=t,t=d,f=100,s=1,v=1,i=424242,q=2,m=1;" + PNG_BASE64_CHUNK_0 + "\033\\");
++        enterString("\033_Gm=0,q=2;" + PNG_BASE64_CHUNK_1 + "\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(424242));
++
++        // Place, for two consecutive frames without transmitting the image again.
++        enterString("\033[2;1H");
++        enterString("\033_Ga=p,i=424242,p=1,c=20,r=4,z=0,C=1,q=2\033\\");
++        assertCursorAt(1, 0);
++        enterString("\033_Ga=d,d=i,i=424242,p=1,q=2;\033\\");
++        enterString("\033[2;1H");
++        // The optional keys herdr only adds when the corresponding fields are non zero. The source
++        // rectangle covers the entire `1x1` image that was transmitted with `s=1,v=1` above.
++        enterString("\033_Ga=p,i=424242,p=1,c=20,r=4,z=0,C=1,q=2,x=0,y=0,w=1,h=1,X=0,Y=0\033\\");
++        assertCursorAt(1, 0);
++
++        // The image data is kept for every frame until it is explicitly freed.
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(424242));
++        enterString("\033_Ga=d,d=I,i=424242,q=2;\033\\");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(424242));
++
++        assertEquals("", mOutput.getOutputAndClear());
++        assertLinesAre("                    ", "                    ", "                    ",
++            "                    ", "                    ", "                    ");
++    }
++
++    public void testYaziCapabilityQueryAndRawTransmitSequence() {
++        // Yazi probes with a capability query followed by `CSI c` (Primary Device Attributes), and
++        // expects the graphics response before the device attributes response if the protocol is
++        // supported. It transmits raw `RGB`/`RGBA` pixel data and never `PNG`.
++        withTerminalSized(20, 6);
++        assertEnteringStringGivesResponse("\033_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\033\\\033[c",
++            "\033_Gi=31;OK\033\\" + "\033[?64;1;2;4;6;9;15;18;21;22c");
++
++        assertEnteringStringGivesResponse(
++            "\033_Ga=T,f=32,t=d,i=31,s=2,v=2,c=2,r=1,m=0,q=1;" + RGBA_BASE64_2X2 + "\033\\",
++            // Creating the bitmap always fails in unit tests, and `q=1` does not suppress errors.
++            "\033_Gi=31;EBADPNG:displaying image failed\033\\");
++        assertEquals(16, mTerminal.getKittyImageDataLength(31));
++    }
++
++
++    /* Regressions for other APC commands. */
++
++    public void testNonKittyApcCommandsAreStillIgnoredSilently() {
++        // Only `APC` commands starting with `G` are kitty graphics commands.
++        withTerminalSized(12, 2);
++        assertEnteringStringGivesResponse("hello \033_some\023\033_\\apc#end\033\\ world", "");
++        assertLinesAre("hello  world", "            ");
++
++        withTerminalSized(12, 2);
++        assertEnteringStringGivesResponse("\033_Ha=T,f=100,t=d,i=1,m=0;" + PNG_BASE64 + "\033\\", "");
++        assertLinesAre("            ", "            ");
++
++        withTerminalSized(12, 2);
++        assertEnteringStringGivesResponse("\033_\033\\", "");
++        assertLinesAre("            ", "            ");
++    }
++
++    public void testOldestKittyImageDataIsEvictedWhenTooManyImagesAreTransmitted() {
++        withTerminalSized(20, 4);
++
++        // At most 32 images are stored, so transmitting 33 images must evict the oldest one.
++        for (int imageId = 1; imageId <= 33; imageId++) {
++            enterString("\033_Ga=t,f=100,t=d,i=" + imageId + ",m=0,q=2;" + PNG_BASE64 + "\033\\");
++        }
++
++        assertEquals(-1, mTerminal.getKittyImageDataLength(1));
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(2));
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(33));
++
++        // Re-transmitting an image does not evict any other image.
++        enterString("\033_Ga=t,f=100,t=d,i=33,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(2));
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(33));
++    }
++
++    public void testKittyImageDataIsFreedOnTerminalReset() {
++        withTerminalSized(20, 4);
++        enterString("\033_Ga=t,f=100,t=d,i=23,m=0,q=2;" + PNG_BASE64 + "\033\\");
++        assertEquals(PNG_LENGTH, mTerminal.getKittyImageDataLength(23));
++
++        // `ESC c` - full reset (RIS).
++        enterString("\033c");
++        assertEquals(-1, mTerminal.getKittyImageDataLength(23));
++    }
++
++}

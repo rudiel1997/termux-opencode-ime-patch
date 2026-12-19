@@ -1,22 +1,29 @@
-# Playbook: actualizar Termux y reaplicar el parche IME + Kitty + dashboard
+# Playbook: actualizar Termux y el PR Kitty oficial sin perder IME, dashboard ni rendimiento
 
-Objetivo: cuando `termux/termux-app` o `PickleHik3/termux-launcher` publiquen cambios, actualizar la base manteniendo el renderizado Kitty/Sixel + cache de filas, el IME/Gboard (incluido pegado compacto), el dashboard Termux Home, la firma y la posibilidad de instalar encima sin desinstalar. La estrategia es híbrida: el renderer de Termux Launcher sigue vendorizado en nuestro fork (sin dependencia de compilación/ejecución) y solo se portan piezas o fixes concretos, revisando antes si upstream ya los cubre.
+Objetivo: cuando `termux/termux-app` publique cambios en `master` o cuando el PR oficial de Kitty graphics [`#5238`](https://github.com/termux/termux-app/pull/5238) reciba commits nuevos (o se fusione), actualizar esta base manteniendo:
+
+- el renderer oficial de Termux (Sixel, iTerm, TIFF, Kitty del PR `#5238`);
+- nuestras capas de rendimiento: placements Kitty anclados a filas, caché/decodificación asíncrona, base64 en bloque, cache de filas con `RenderNode`, drenaje PTY por lotes y `DECSET 2026`;
+- el bloque IME/Gboard con pegado compacto atómico;
+- el dashboard Termux Home, overlay nativo y teclas extra contextuales;
+- la misma firma testkey y la posibilidad de instalar encima sin desinstalar.
+
+No se usa código de Termux Launcher en esta línea: la fuente es siempre `termux/termux-app` + PR `#5238` + nuestro parche 0002.
 
 ## 0. Reglas antes de empezar
 
-- **No desinstalar ni `pm clear`**. El APK nuevo debe tener la misma firma (`testkey_untrusted.jks`) y un `versionCode` igual o mayor que el instalado.
-- El fork mantiene `versionCode 1002` como referencia de esta línea de pruebas. Si tu dispositivo tiene instalado un `versionCode` mayor (por ejemplo `1020` de builds previas de Termux Launcher o builds privadas antiguas), Android rechazará instalar encima: sube `versionCode` en `app/build.gradle` (y el `TAG` del workflow) antes de compilar. La firma testkey no se toca.
-- Trabaja siempre en una rama (`ime-opencode-suggestions` o una nueva por versión); no toques `master` de upstream.
-- Haz backup de la rama/parches actuales antes de tocar nada:
+- **No desinstalar ni `pm clear`**. El APK nuevo debe conservar la firma `testkey_untrusted.jks` y un `versionCode` igual o mayor que el instalado.
+- La referencia actual es `versionCode 1002`. Si el dispositivo tiene un `versionCode` mayor (por ejemplo `1020` de builds antiguas), sube `versionCode` en `app/build.gradle` y el `TAG` del workflow antes de compilar.
+- Trabaja en una rama nueva (`ime-opencode-official-kitty-<fecha>`); no toques `master` de upstream.
+- Haz backup de rama, tag y parches antes de tocar:
   ```bash
   git branch backup-ime-$(date +%Y%m%d)
+  git tag -f "good/ime-kitty-official-1002-$(git rev-parse --short=7 HEAD)" HEAD
   ```
-- No instales el APK por ADB en el dispositivo donde corre la sesión de OpenCode; pásalo a `/sdcard/Download/` e instálalo manualmente.
-- No modifiques la configuración ni los datos de OpenCode.
+- No instales por ADB en el dispositivo donde corre la sesión de OpenCode/agente: copia el APK a `/sdcard/Download/` e instálalo manualmente.
+- No modifiques OpenCode ni sus datos.
 
 ## 1. Traer las bases nuevas
-
-### Termux upstream
 
 ```bash
 git remote add upstream https://github.com/termux/termux-app.git  # solo la primera vez
@@ -24,176 +31,154 @@ git fetch upstream --tags
 git log -1 --oneline upstream/master
 ```
 
-Verifica que la base siga teniendo Sixel:
+Base actual: `e2b18af452cd4a67e349e85a2de74b226613717b`.
+
+Verifica que la base conserva Sixel/TIFF:
 
 ```bash
-git ls-tree -r --name-only upstream/master | grep -E 'TerminalSixel|ITermImage'
+git ls-tree -r --name-only upstream/master | grep -E 'TerminalSixel|ITermImage|TiffImage'
 ```
 
-Base de referencia actual: `e2b18af452cd4a67e349e85a2de74b226613717b`.
+### PR Kitty oficial `#5238`
 
-### Termux Launcher (renderer Kitty/cache)
+El PR sigue abierto en upstream y su rama parte de una base anterior (`3df69d1`); su commit final es `27eea1b963dce732e62d4f89ae0a9b71b86a0168` (autor Kota Matsumoto, `@kotamat`), cuyo diff de 6 archivos aplicamos/adaptamos sobre `e2b18af` en `fed55ef6`. Contiene 6 archivos (`KittyImage.java`, `TerminalBitmap.java`, `TerminalBuffer.java`, `TerminalEmulator.java`, `ApcTest.java`, `KittyGraphicsTest.java`).
+
+Para consultar/actualizar el PR:
 
 ```bash
-git remote add launcher https://github.com/PickleHik3/termux-launcher.git  # solo la primera vez
-git fetch launcher --tags
-git tag --sort=-creatordate | head -10
+git fetch upstream pull/5238/head:pr-5238
+git log --oneline e2b18af..pr-5238
+git diff --stat e2b18af..pr-5238
 ```
 
-Anota el tag/commit nuevo de `PickleHik3/termux-launcher`. La referencia actual es `v1.3.0` = `67794593008a8b4e6cac1274085aaeb9347d1976`; las clases Java de Kitty graphics nacieron en ese fork a partir del commit `2242b8c` (`2026-07-28`). Los módulos cuyo código se portó originalmente son:
+Opciones según su estado:
 
-- `terminal-emulator/src/main`
-- `terminal-view/src/main`
+- **Sigue abierto con base antigua**: actualiza primero `upstream/master`; si el PR tiene commits nuevos, regenera `patches/0001-termux-kitty-graphics-pr5238.patch` como el diff del PR contra la base que le corresponda (no contra `e2b18af` si este quedó atrás) y resuelve el rebase de 0001 en la rama nueva.
+- **Ya está fusionado en `master`**: `patches/0001-...` deja de ser necesario; aplica solo 0002/0003 y adapta 0002 a la implementación fusionada (los conflictos se concentran en los mismos archivos Kitty).
 
-En el flujo híbrido **no se reemplazan estos módulos completos en cada actualización**: se revisan los commits nuevos y se porta solo la pieza necesaria, conservando nuestros cambios locales (IME, dashboard, TIFF, batching/overlays).
-
-## 2. Crear la rama desde la base de Termux
-
-Opción A — reaplicar el parche completo sobre `termux/termux-app` nuevo:
+## 2. Crear la rama nueva
 
 ```bash
-git checkout -b ime-opencode-suggestions-<fecha> upstream/master
-git apply --check /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
-git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-ime.patch
-git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0002-ci-ime-build.patch
+git checkout -b ime-opencode-official-kitty-$(date +%Y%m%d) upstream/master
 ```
 
-`patches/0001-termux-kitty-ime.patch` está generado contra `e2b18af` y sustituye los módulos de terminal por los de Termux Launcher v1.3.0 + IME + dashboard. Si `git apply` falla, `--3way` deja los conflictos en el índice. `patches/0002-ci-ime-build.patch` añade la rama al CI y el draft release `ime-opencode-1002-test`.
-
-Opción B — actualizar la rama existente:
+Si el PR `#5238` **no** está fusionado todavía, aplica primero su parche y confirma que compila:
 
 ```bash
-git checkout ime-opencode-suggestions
-git fetch upstream launcher --tags
-git rebase --onto upstream/master <base-vieja> ime-opencode-suggestions
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-graphics-pr5238.patch
+git apply /ruta/a/termux-opencode-ime-patch/patches/0001-termux-kitty-graphics-pr5238.patch
+git add -A && git commit -m "chore: apply upstream kitty graphics PR 5238"
 ```
 
-Si el rebase se vuelve caótico, usa `git rerere` y conserva una rama `backup-ime-*`.
+Aplica nuestras capas:
 
-## 3. Revisar cambios nuevos de Termux o Termux Launcher (flujo híbrido)
+```bash
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0002-termux-ime-dashboard-official.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0002-termux-ime-dashboard-official.patch
+# tras resolver conflictos:
+git add -A && git commit -m "feat: IME/Gboard, dashboard and Kitty layer on official renderer"
 
-El renderer vive vendorizado en nuestro fork como código derivado de Termux Launcher v1.3.0,
-con los ajustes propios (IME/dashboard), el soporte TIFF restaurado y los fixes upstream de
-bitmaps adaptados. Para actualizar:
+# opcional CI:
+git apply /ruta/a/termux-opencode-ime-patch/patches/0003-ci-official-kitty-build.patch
+```
 
-1. Actualiza la base de `termux/termux-app` y examina los commits nuevos de
-   `terminal-emulator/src/main`, `terminal-view/src/main` y de la app. Clasifica cada uno:
-   - **ya cubierto** por el renderer de Launcher (no duplicar);
-   - **necesita adaptación** al renderer cacheado (portar solo la pieza);
-   - **exclusivo del renderer antiguo** (descartar o estudiar si aporta algo).
-2. No sustituyas los módulos completos por los de un tag nuevo de Termux Launcher a ciegas. Si
-   un commit nuevo de Launcher/kitty aporta una capacidad necesaria, haz checkout del commit
-   exacto, porta solo esa pieza y anota el commit/atribución en `THIRD_PARTY_NOTICES.md`.
-3. Mantén siempre el bloque IME, el dashboard, `TiffImage.java` y
-   `TerminalBitmap.decodeByteArray(...)` (detección TIFF), además del batching de celdas bitmap
-   contiguas (`drawBitmapRun()`/`TerminalBuffer.setSixelRect(...)`) y los overlays de
-   selección/cursor (`drawBitmapOverlayRange()`) si sigues usando el renderer cacheado.
-4. Ejecuta tests locales/CI y la matriz de pruebas (sección 5 y [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md)),
-   incluyendo la visualización de thumbnails con muchas fotos y, si tocas `TerminalBitmap`, una
-   prueba TIFF.
+Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
 
-Ejemplo del rebase a `e2b18af` (2026-12-19):
+Alternativa con rebase de la rama existente:
 
-- `8f175af` (texto a la izquierda de un bitmap): ya cubierto por el renderer de Termux Launcher;
-  no se duplicó.
-- `b9b45eb` (batching de celdas bitmap contiguas): adaptado con `TerminalRenderer.drawBitmapRun()`
-  y `TerminalBuffer.setSixelRect(int, long, Rect)`.
-- `e2b18af` (overlays de selección/cursor sobre celdas bitmap): adaptado con
-  `drawBitmapOverlayRange()` en los caminos directo y cacheado de `TerminalRenderer`.
+```bash
+git checkout ime-opencode-official-kitty
+git fetch upstream --tags
+git rebase --onto upstream/master e2b18af ime-opencode-official-kitty
+```
 
-## 4. Resolver conflictos: mapa de puntos calientes
+Conserva una rama `backup-*` antes; ante conflictos repetidos puedes activar `git config rerere.enabled true`.
 
-### `terminal-view/src/main/java/com/termux/view/TerminalView.java`
+## 3. Revisar cambios nuevos de Termux o del PR `#5238`
 
-Es el archivo más grande (~6500 líneas con el renderer Launcher + IME). Al reemplazar por una versión nueva de Launcher, conserva íntegras estas piezas nuestras:
+Clasifica cada cambio nuevo:
 
-- Campos y helpers IME al inicio: `mUseTextInputType`, `mTextInputConnection`, `mPersistedText/Cursor`, `mPersistedPastedTokenPayloads`, `mHistoryIndex/Draft`, `mImeRestartPosted`, `requestImeRestart()`, `resetImeMirrorState()`, `setUseTextInputType()`, `pasteText()`.
-- `onCreateInputConnection()`: rama `if (mUseTextInputType)` con `TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_NORMAL`, `IME_ACTION_SEND`, selección inicial y creación de `TerminalInputConnection`.
-- La clase interna `TerminalInputConnection` completa:
-  - espejo, sync por grafemas, historial, resync, `mHiddenPromptUi`, caret, toque, placeholder;
+1. **Renderer oficial / Sixel / TIFF / `TerminalView` oficial**: si viene en `master`, se incorpora por la base; revisa interacciones con nuestras cachés y el bloque IME.
+2. **PR `#5238`**: actualiza la base Kitty (`KittyImage`, `TerminalBitmap.buildForKittyImage`, `TerminalBuffer`, `TerminalEmulator`). Nuestra capa de placements y `KittyImage.readImageBytes` deben seguir siendo compatibles con el parser y los estados del PR.
+3. **Nuestras capas 0002**: al resolver conflictos conserva íntegras las piezas de la siguiente sección.
+
+## 4. Puntos calientes al resolver conflictos
+
+### Kitty y rendimiento (`terminal-emulator`)
+
+- `KittyImage.java`: parser/decoder del PR + `mZ`/`getZ()` + `readImageBytes(byte[], int, int)` (decodificación en bloque con cuartetos parciales y padding por `readImageChar`).
+- `KittyImageCache.java`: clave FNV por contenido, LRU 12 entradas / 32 MiB, workers `TermuxKittyDecoder`, callbacks agrupados por `contentKey`, generación para descartar workers tras `clear()`.
+- `KittyPlacement.java`: placement anclado a fila con bitmap, `contentKey`, `z`, rectángulo origen y dimensiones en celdas.
+- `TerminalRow.java` / `TerminalBuffer.java`: `mKittyPlacements` por fila, `putKittyPlacement`, `removeKittyPlacements`, `applyDecodedKittyBitmap`, `collectVisibleKittyPlacements`, `clearKittyPlacements`; además `getScreenRowText(int)` para el espejo IME.
+- `TerminalEmulator.java`:
+  - `DECSET 2026` (`DECSET_BIT_SYNCHRONIZED_UPDATE`, deadline 150 ms, `isScreenUpdateHeld`, `refreshSynchronizedUpdateDeadline`, `screenUpdateHoldRemainingMillis`, `DECRQM`);
+  - `append()` con fast path de payload Kitty hacia `readImageBytes`;
+  - `placeKittyImage()`: camino de placement (image id + `c`/`r` explícitos) con caché, decodificación asíncrona y pending placements; el resto conserva `addTerminalBitmapForKittyImage` del PR;
+  - `onKittyImageDecoded()` aplica en hilo principal y notifica; `collectKittyPlacements()` para el renderer;
+  - `mKittyImages` con 32 imágenes / 32 MiB y limpieza coordinada de `KittyImageCache` en `store/remove/clear`.
+- `TerminalSession.java`: drenaje PTY por lotes (64 KB, presupuesto 4 ms, `MSG_NEW_INPUT` reprogramado), `postOnMainThread`, `notifyScreenUpdate` retenido por `DECSET 2026` con release diferido.
+
+### Renderer (`terminal-view`)
+
+- `TerminalRenderer.java`: conserva el render directo oficial y añade:
+  - `renderRowsCached` → `TerminalRowCache` en API ≥ 29 con canvas hardware; fallback directo en API < 29/software;
+  - `drawRow` extraído para grabar filas;
+  - `renderKittyPlacements()` tras las filas, ordenado por `z`, `drawBitmap` con `srcRect`/`destRect`, mipmap si reduce mucho.
+- `TerminalRowCache.java`: `RenderNode` por fila, invalidación por fila/generación/cursor/selección/paleta/columnas/vídeo inverso y `mHasTerminalBitmap`.
+- `TerminalView.java`: bloque IME completo; no debe perderse al actualizar el `TerminalView` oficial.
+
+### IME/Gboard y pegado (`terminal-view/TerminalView.java`, `ImePromptText.java`)
+
+Conserva íntegras las piezas del espejo IME:
+
+- Campos/helpers: `mUseTextInputType`, `mTextInputConnection`, `mPersistedText/Cursor`, `mPersistedPastedTokenPayloads`, `mHistoryIndex/Draft`, `mImeRestartPosted`, `requestImeRestart()`, `resetImeMirrorState()`, `setUseTextInputType()`, `pasteText()`.
+- `onCreateInputConnection()`: rama `mUseTextInputType` con `TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_NORMAL`, `IME_ACTION_SEND`, selección inicial persistida y creación de `TerminalInputConnection`.
+- Clase interna `TerminalInputConnection` completa:
+  - espejo, sync por grafemas, historial, resync, `mHiddenPromptUi`, caret real del emulador, toque, placeholder;
   - helpers de tokens compactos (`reconcilePastedTokenPayloads`, `findAdjacentPastedTokenToExpand`, `expandPastedTokenInMirror`, `setPastedTokenPayload`);
-  - `moveTerminalCursor()` con transiciones de cursor atómicas, `syncEditorToTerminal()` con `deletionUnitCount()`, `handleCursorKeyFromView()` con `previousCursorOffset`/`nextCursorOffset`;
+  - `moveTerminalCursor()` con saltos atómicos, `syncEditorToTerminal()` con `deletionUnitCount()`, `handleCursorKeyFromView()` con `previousCursorOffset`/`nextCursorOffset`;
   - `pasteIntoMirror()/pasteIntoMirrorRange()` (bracketed paste, compactación, expansión de token repetido) y enrutado de `commitText()`/`replaceText()` por `shouldRouteAsOpenCodePaste()`;
   - `deleteSurroundingTextInternal()` y borrado atómico de tokens;
-  - `findPromptCaretCell()` leyendo el cursor real del emulador (no por contraste de color);
+  - `findPromptCaretCell()` leyendo `mEmulator.getCursorRow()/getCursorCol()`;
   - `handlePromptClickSynchronously()` con expansión de token y clic nativo reenviado a OpenCode.
 - `attachSession()`: reset del espejo si `mUseTextInputType`.
-- `onScreenUpdated()`: llamada `mTextInputConnection.scheduleMirrorCheck(120)`.
-- `sendMouseEventCode()`: interceptación del clic izquierdo con `handlePromptClickSynchronously()`; el clic se reenvía igualmente a OpenCode.
-- `onKeyDown()`: bloque `if (mUseTextInputType && mTextInputConnection != null)` para `DEL`, flechas planas, Enter y Escape; y `scheduleMirrorCheck(60)` tras `inputCodePoint()`.
+- `onScreenUpdated()`: `mTextInputConnection.scheduleMirrorCheck(120)`.
+- `sendMouseEventCode()`: interceptación del clic izquierdo con `handlePromptClickSynchronously()` y reenvío del clic a OpenCode.
+- `onKeyDown()`: bloque `if (mUseTextInputType && mTextInputConnection != null)` para `DEL`, flechas planas, Enter y Escape; `scheduleMirrorCheck(60)` tras `inputCodePoint()`.
 - `inputCodePoint()`: `originalCodePoint` y limpieza del espejo con `Ctrl+C`.
-- `onDetachedFromWindow()`: `removeCallbacks(mImeRestartRunnable)` y `mTextInputConnection.deactivate()` junto al cleanup de Launcher.
-- Wrappers de compatibilidad con la app Termux estándar:
-  - `setTypeface(Typeface newTypeface)` → `setTypeface(newTypeface, null)`;
-  - `requestAutoFillUsername()` y `requestAutoFillPassword()` → `requestAutoFill(View.AUTOFILL_HINT_*)`.
+- `onDetachedFromWindow()`: `removeCallbacks(mImeRestartRunnable)` y `mTextInputConnection.deactivate()`.
 
-### `terminal-view/src/main/java/com/termux/view/ImePromptText.java` y su test
-
-Archivos nuevos completos (14 tests). Si upstream añade utilidades de texto/Unicode, revisa `WcWidth` y grafemas. Piezas clave que actualizar si cambia OpenCode:
+`ImePromptText.java` y `ImePromptTextTest.java` son archivos nuevos completos (14 tests). Piezas clave si cambia OpenCode:
 
 - `wrap()` con oportunidades de corte tras espacios y puntuación (`[ ] ( ) { } - . , : ; ! ? / \` y variantes Unicode comunes), sin romper símbolos como `_ = @ ~ + * & % $ # ^ | < > ' "`.
 - `isCompactPasteText()`/`mirrorPasteText()`, `findPastedTokens()`, `pastedTokenContainingOffset()`, `pastedTokenEndingAt()`, `pastedTokenBeforeCursor()`, `expandDeletionOverPastedTokens()`, `deletionUnitCount()`, `previousCursorOffset()`, `nextCursorOffset()`.
 - `reconstructRenderedLines()` con soporte de wrap suave tras puntuación sin insertar espacio fantasma.
 
-### `terminal-emulator/src/main/java/com/termux/terminal/TerminalBuffer.java`
+### `TerminalBuffer`, `TerminalBitmap` y TIFF
 
-Debe conservarse `getScreenRowText(int externalRow)` (lectura de fila visible, recortando espacios finales) y `setSixelRect(int, long, Rect)` reutilizable para el batching de celdas bitmap contiguas. Si la versión nueva de Launcher trae métodos equivalentes, adapta `TerminalView.renderedPromptRow()` y `TerminalRenderer.drawBitmapRun()`.
+- Conserva `getScreenRowText(int externalRow)` (lectura de fila visible recortando espacios finales) para el espejo IME.
+- Conserva la detección TIFF del upstream en `TerminalBitmap.decodeByteArray(...)` y `TiffImage.java`; no dupliques decodificación en `decodeKittyImageSource`.
+- No elimines el camino de celdas `buildForKittyImage`/`addTerminalBitmapForKittyImage` del PR: es el fallback para placements sin `i`/`c`/`r`.
 
-### `terminal-emulator/src/main/java/com/termux/terminal/TerminalBitmap.java` y `TiffImage.java`
+### App, dashboard y clientes
 
-- Conserva `TiffImage.java` del upstream y la detección TIFF en `TerminalBitmap.decodeByteArray(...)`; las llamadas de decodificación deben pasar por `decodeByteArray` para no perder TIFF.
-- Los `catch` de decodificación usan `Throwable` porque los decodificadores nativos/Android pueden lanzar errores además de excepciones.
-- Al tocar `TerminalRenderer`, mantén `drawBitmapRun()` y `drawBitmapOverlayRange()` (caminos directo y cacheado) y la invalidación del nodo de imágenes cuando cambia cursor o selección.
-
-### `app/src/main/java/com/termux/app/TermuxActivity.java` y recursos de la app
-
-Conserva:
-
-- **Detección de OpenCode en primer plano**: campos `mOpencodeInputTypeHandler`, `mOpencodeInputTypeExecutor`, `mIsOpencodeForeground`, `mOpencodeInputTypeCheckInFlight`, `mOpencodeCheckerActive`, `mOpencodeInputTypeChecker`; arranque/parada en `onResume()`/`onStop()`/`onDestroy()`; métodos `readProcFile`, `isOpencodeForeground`, `findOpencodeChildInPgrp`, `isOpencodeCommand`, `startOpencodeInputTypeCheck`, `applyOpencodeInputType`; `refreshContextualExtraKeys()`.
-- **Dashboard/inicio**: `PREFS_HOME_OPTIONS`/`KEY_SHOW_NATIVE_HOME`, `isNativeHomeEnabled()`, `setNativeHomeEnabled()`, `toggleNativeHome()`, `maybeShowNativeHome()`, `showNativeHomeOverlay()`, `hideNativeHomeOverlay()`, `setQuickActionsView()`, `openDashboardSession()`, `openUpdateSession()`, `requestPackageUpdate()`, `showCommandPalette()`.
-- **Arranque directo**: en `onServiceConnected()`, si no hay sesiones y `!isNativeHomeEnabled()`, llamar `openDashboardSession()` (con fallback a `addNewSession()` si no se creó ninguna sesión); si hay failsafe o inicio nativo activo, `addNewSession()`.
-- **Recursos**: `activity_termux.xml` (drawer/overlay `native_home_overlay`/botones), `item_terminal_sessions_list.xml`, iconos `ic_dashboard/ic_update/ic_commands`, `values/colors.xml`, `values-night/colors.xml`, `styles.xml`, `themes.xml`, `strings.xml`, y los mismos ajustes en `values-night/themes.xml`.
-
-### `TermuxTerminalViewClient.java` y `TermuxTerminalSessionActivityClient.java`
-
-- El pegado debe llamar `mActivity.getTerminalView().pasteText(text)`.
-- `TermuxTerminalViewClient` debe sobrescribir:
-  ```java
-  @Override
-  public void onPasteRequest(TerminalView view) { doPaste(); }
-  ```
-  para que el `doPaste()` del `TerminalView` de Launcher pase por el espejo.
-- `TermuxTerminalSessionActivityClient` conserva `addToolSession()` para abrir dashboard/update en una sesión nueva con nombre y comando.
-- Importa `com.termux.view.TerminalView`.
-
-### `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java` y `termux-shared`
-
-- `TermuxSessionsListViewController` y `item_terminal_sessions_list.xml`: estado/acción de sesión en la lista.
-- `TermuxTerminalExtraKeys`: layouts contextuales (`extra-keys` vs `extra-keys-shell`), claves especiales `DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`, y `mLastExtraKeysSpec` para no recargar si no cambia la matriz.
+- `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador (`mOpencodeInputTypeExecutor`, `mOpencodeCheckerActive`, `isOpencodeForeground`, `findOpencodeChildInPgrp`, `applyOpencodeInputType`, `refreshContextualExtraKeys`), overlay nativo (`showNativeHomeOverlay`, `hideNativeHomeOverlay`, `maybeShowNativeHome`, `toggleNativeHome`), drawer/acciones (`openDashboardSession`, `openUpdateSession`, `requestPackageUpdate`, `showCommandPalette`, `setQuickActionsView`) y arranque directo del dashboard en `onServiceConnected` si no hay sesiones y `!isNativeHomeEnabled()`.
+- Recursos: `activity_termux.xml` (drawer/overlay `native_home_overlay`/botones), `item_terminal_sessions_list.xml`, iconos `ic_dashboard/ic_update/ic_commands`, `values/colors.xml`, `values-night/colors.xml`, `styles.xml`, `themes.xml`, `strings.xml`, `values-night/themes.xml`.
+- `TermuxTerminalViewClient.java` y `TermuxTerminalSessionActivityClient.java`: el pegado llama `mActivity.getTerminalView().pasteText(text)` (no `mEmulator.paste` directo). `addToolSession()` abre dashboard/update en sesión nueva.
+- `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`: lista con estado/acción, layouts contextuales (`extra-keys`/`extra-keys-shell`), claves `DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`, y recarga solo si cambia la matriz.
 - `termux-shared`: `ExtraKeysConstants` (alias especiales), `TermuxPropertyConstants`/`TermuxSharedProperties` (`extra-keys-shell` y su valor por defecto).
+- `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"` (el workflow la sobrescribe con `0.118.3+<sha>`).
 
-### `TermuxTerminalSessionClientBase.java`
+### Tests y CI
 
-El módulo Launcher de `TerminalSessionClient` ya no declara `hasLogLevelDebug()/hasLogLevelVerbose()`; si vienen de upstream, elimina esos `@Override` (o adapta según la interfaz nueva) para que compile.
-
-### `terminal-emulator/src/test` y `terminal-view/src/test`
-
-- `ImePromptTextTest` se conserva (14 tests en la referencia actual).
-- Adaptaciones necesarias con el módulo Launcher:
-  - `TerminalTestCase`: constructor `new TerminalEmulator(mOutput, false, ...)` (`boldWithBright=false`);
-  - `OperatingSystemControlTest`: payload OSC52 de 35000 bytes fijo (sin `TERMINAL_CONTROL_ARGS__DEFAULT_MAX_LENGTH`);
-  - `KeyHandlerTest`: `KEYCODE_SYSRQ` devuelve `\033[32~` (comportamiento Launcher).
-
-### `app/build.gradle` y `.github/workflows/`
-
-- `versionCode`: referencia actual `1002`; si el dispositivo tiene un `versionCode` instalado mayor, súbelo a `>= N`.
-- `versionName`: `0.118.3` en `app/build.gradle`; el workflow lo sobrescribe con `TERMUX_APP_VERSION_NAME="<version>+<sha>"`.
-- Workflow: el tag del draft release es `ime-opencode-1002-test`; si cambia el `versionCode`, actualiza `TAG` y el título en `debug_build.yml`.
-- Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`); certificado SHA-256 `b6da0148…48ee5e1`.
+- `terminal-emulator/src/test`: `KittyGraphicsTest` (protocolo + splits + bulk), `KittyPlacementLayerTest` (anclaje/scroll/borrado/clear), `DecSetTest` (2026 reset, timeout, DECRQM), más el resto de la suite oficial. Referencia actual: **229 tests** en `terminal-emulator`.
+- `terminal-view/src/test`: `ImePromptTextTest`, **14 tests**.
+- Workflows: rama `ime-opencode-official-kitty`, draft `ime-opencode-1002-official-kitty-test`; si cambia el nombre de rama o `versionCode`, actualiza `debug_build.yml`, `run_tests.yml` y `scripts/verify-apk.sh`.
+- Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`, SHA-256 `b6da0148…48ee5e1`).
 
 ### `extras/termux-home/` (fuera del APK)
 
-Los scripts del dashboard de shell (`termux-home.sh`, `termux-dashboard`, `termux-update`, `config.sh`, `bashrc.snippet`) no están en el parche de la app. Si actualizas el dashboard en tu dispositivo, copia la versión actualizada al repo público en `extras/termux-home/` y documenta cambios en `extras/termux-home/README.md`.
+Los scripts del dashboard de shell (`termux-home.sh`, `termux-dashboard`, `termux-update`, `config.sh`, `bashrc.snippet`) no están en los parches de la app. Si actualizas el dashboard en tu dispositivo, copia la versión actualizada al repo público en `extras/termux-home/` y documenta cambios en `extras/termux-home/README.md`.
 
 ## 5. Compilar y ejecutar tests
 
@@ -211,58 +196,58 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   ./gradlew :app:compileDebugJavaWithJavac \
     -Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2 --offline
   ```
-- En CI Linux deben pasar `Build push` y `Unit tests push` (con `:app:testDebugUnitTest`, `:terminal-view` y `:terminal-emulator`).
+- En CI Linux deben pasar `Build` y `Unit tests` de la rama (incluye `:app:testDebugUnitTest`).
 
 Build de APK: ver [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md).
 
 ## 6. Verificar el APK
 
 ```bash
-bash scripts/verify-apk.sh app/build/outputs/apk/debug/termux-app_*_arm64-v8a.apk 1002
+bash scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk 1002
 ```
 
-Debe comprobar `com.termux`, `versionCode` esperado, `arm64-v8a`, firma v1+v2 con el certificado testkey, presencia en DEX de `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyGraphicsProtocol` y `KittyLayerPainter`, y mostrar SHA-256.
+Debe comprobar `com.termux`, `versionCode 1002`, `arm64-v8a`, firma v1+v2 con el certificado testkey, y presencia en DEX de:
 
-Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk`, borra el draft release de prueba y limpia temporales.
+- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`;
+- Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`.
+
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk`, borra el draft release de prueba (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
 
 ## 7. Instalación y prueba real
 
 1. Instala manualmente el APK encima de la build actual (no desinstales).
-2. Verifica por ADB que la build instalada coincide con el APK:
+2. Verifica por ADB que la build instalada coincide byte a byte:
    ```bash
    adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
-   sha256sum /sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk
+   sha256sum /sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk
    ```
 3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
-   - arranque con dashboard directo e inicio nativo desactivado, y overlay nativo con el ajuste activado;
-   - sesión nueva con placeholder y toque sobre él;
-   - `/models` + Enter + escribir en `Search` (Gboard debe ver solo lo tecleado en `Search`, no `/models`);
-   - escribir/borrar con Gboard y flechas/historial;
-   - pegado compacto `[Pasted ~N lines]`: escribir al lado, Backspace del token completo, pegar en varias posiciones/wrap, pegar el mismo texto junto al token y tocar el token;
-   - thumbnails/imágenes inline y scroll con muchas fotos (Kitty);
-   - `/models` con Escape, cambio de pestaña/sesión, portapapeles y salida a shell normal.
+   - primer arranque con `show_native_home=false`, overlay nativo, drawer, actualizar y comandos;
+   - placeholder, `/models` + `Search`, escritura/borrado/sugerencias con Gboard;
+   - pegado compacto `[Pasted ~N lines]` y expansión de tokens;
+   - **carga inicial simultánea de varias fotos/thumbnails, scroll con muchas imágenes, reaparición de imágenes ya vistas y salida a shell normal**;
+   - teclas extra contextuales (`extra-keys`/`extra-keys-shell`) en una sola fila y pegado desde ambos portapapeles.
 
 ## 8. Si el parche nuevo necesita cambios
 
-- Regenera el parche completo contra la base upstream elegida, limitado a las rutas de la implementación (módulos de terminal, app completa con recursos, shared y gradle; excluye `BACKUP.md` y `.github/workflows`, que van en el parche CI):
-  ```bash
-  git diff <base-upstream>..ime-opencode-suggestions -- \
-    app/build.gradle app/src/main \
-    terminal-emulator/src/main terminal-emulator/src/test \
-    terminal-view/src \
-    termux-shared/src \
-    > patches/0001-termux-kitty-ime.patch
+Regenera los parches limitados a las rutas de la implementación, sin `BACKUP.md` ni archivos temporales:
 
-  git diff <base-upstream>..ime-opencode-suggestions -- \
-    .github/workflows/debug_build.yml .github/workflows/run_tests.yml \
-    > patches/0002-ci-ime-build.patch
-  ```
-- Verifica que ambos aplican limpios sobre un checkout limpio de la base:
-  ```bash
-  git apply --check patches/0001-termux-kitty-ime.patch
-  git apply --check patches/0002-ci-ime-build.patch
-  ```
-- Mantén actualizado `docs/REFERENCE_SNAPSHOT.md` (commit, `versionName`, `versionCode`, hash APK, tests) y `THIRD_PARTY_NOTICES.md` si cambia la procedencia del código.
-- Nunca subas APKs ni keystores privados al repo público de documentación; usa el repositorio privado del fork para builds.
+```bash
+# 0001: contenido exacto del PR #5238 sobre la base correspondiente
+git diff <base-pr>..<commit-pr> -- \
+  terminal-emulator/src/main terminal-emulator/src/test \
+  > patches/0001-termux-kitty-graphics-pr5238.patch
+
+# 0002: nuestras capas sobre el PR aplicado (sin workflows)
+git diff <commit-pr-aplicado>..HEAD -- \
+  app terminal-emulator terminal-view termux-shared \
+  > patches/0002-termux-ime-dashboard-official.patch
+
+# 0003: CI sobre la base
+git diff <base-upstream>..HEAD -- .github/workflows \
+  > patches/0003-ci-official-kitty-build.patch
+```
+
+Comprueba en un checkout limpio que los tres aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
