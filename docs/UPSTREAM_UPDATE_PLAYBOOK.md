@@ -54,7 +54,7 @@ git diff --stat e2b18af..pr-5238
 Opciones según su estado:
 
 - **Sigue abierto con base antigua**: actualiza primero `upstream/master`; si el PR tiene commits nuevos, regenera `patches/0001-termux-kitty-graphics-pr5238.patch` como el diff del PR contra la base que le corresponda (no contra `e2b18af` si este quedó atrás) y resuelve el rebase de 0001 en la rama nueva.
-- **Ya está fusionado en `master`**: `patches/0001-...` deja de ser necesario; aplica solo 0002/0003 y adapta 0002 a la implementación fusionada (los conflictos se concentran en los mismos archivos Kitty).
+- **Ya está fusionado en `master`**: `patches/0001-...` deja de ser necesario; aplica 0002, 0003 y 0004 y adapta 0002/0004 a la implementación fusionada (los conflictos se concentran en los mismos archivos Kitty y en `TerminalView`).
 
 ## 2. Crear la rama nueva
 
@@ -80,6 +80,11 @@ git add -A && git commit -m "feat: IME/Gboard, dashboard and Kitty layer on offi
 
 # opcional CI:
 git apply /ruta/a/termux-opencode-ime-patch/patches/0003-ci-official-kitty-build.patch
+
+# adjuntos de imágenes (opcional, encima de 0002):
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0004-termux-ime-image-attachments.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0004-termux-ime-image-attachments.patch
+git add -A && git commit -m "feat(ime): attach clipboard images via OpenCode local paste"
 ```
 
 Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
@@ -148,11 +153,19 @@ Conserva íntegras las piezas del espejo IME:
 - `inputCodePoint()`: `originalCodePoint` y limpieza del espejo con `Ctrl+C`.
 - `onDetachedFromWindow()`: `removeCallbacks(mImeRestartRunnable)` y `mTextInputConnection.deactivate()`.
 
-`ImePromptText.java` y `ImePromptTextTest.java` son archivos nuevos completos (14 tests). Piezas clave si cambia OpenCode:
+`ImePromptText.java` y `ImePromptTextTest.java` son archivos nuevos completos (15 tests). Piezas clave si cambia OpenCode:
 
 - `wrap()` con oportunidades de corte tras espacios y puntuación (`[ ] ( ) { } - . , : ; ! ? / \` y variantes Unicode comunes), sin romper símbolos como `_ = @ ~ + * & % $ # ^ | < > ' "`.
 - `isCompactPasteText()`/`mirrorPasteText()`, `findPastedTokens()`, `pastedTokenContainingOffset()`, `pastedTokenEndingAt()`, `pastedTokenBeforeCursor()`, `expandDeletionOverPastedTokens()`, `deletionUnitCount()`, `previousCursorOffset()`, `nextCursorOffset()`.
 - `reconstructRenderedLines()` con soporte de wrap suave tras puntuación sin insertar espacio fantasma.
+
+### Adjuntos de imágenes (`parche 0004`)
+
+- `Api25ImageContent.java`: wrapper API 25+ que declara `EditorInfo.contentMimeTypes` y atiende `commitContent`; pide/libera permiso del `InputContentInfo`. Mantener aislado de API < 25.
+- `ImagePasteBridge.java`: copia del URI al archivo temporal privado con límite de 20 MB, validación de magic bytes/MIME, permiso temporal y poda de temporales.
+- `ImeImageAttachment.java`: MIME aceptados/extensiones, detección por cabecera y texto de chips `[Image N]`.
+- `TerminalView.java`: `pasteImageFromClipboard()`, encolado por lotes (32 rutas / 20 MB), `injectImageAttachmentPaths()` y enganche en `onCreateInputConnection()`, `onKeyDown()` (`Ctrl+V` con imagen) y acciones de pegado de los clientes. No debe romper `commitText`/`replaceText` ni el espejo IME.
+- `ImeImageAttachmentTest.java`: 6 tests JVM.
 
 ### `TerminalBuffer`, `TerminalBitmap` y TIFF
 
@@ -172,7 +185,7 @@ Conserva íntegras las piezas del espejo IME:
 ### Tests y CI
 
 - `terminal-emulator/src/test`: `KittyGraphicsTest` (protocolo + splits + bulk), `KittyPlacementLayerTest` (anclaje/scroll/borrado/clear), `DecSetTest` (2026 reset, timeout, DECRQM), más el resto de la suite oficial. Referencia actual: **229 tests** en `terminal-emulator`.
-- `terminal-view/src/test`: `ImePromptTextTest`, **14 tests**.
+- `terminal-view/src/test`: `ImePromptTextTest` (15 tests) e `ImeImageAttachmentTest` (6 tests), **21 tests** en total.
 - Workflows: rama `ime-opencode-official-kitty`, draft `ime-opencode-1002-official-kitty-test`; si cambia el nombre de rama o `versionCode`, actualiza `debug_build.yml`, `run_tests.yml` y `scripts/verify-apk.sh`.
 - Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`, SHA-256 `b6da0148…48ee5e1`).
 
@@ -209,9 +222,10 @@ bash scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk 1002
 Debe comprobar `com.termux`, `versionCode 1002`, `arm64-v8a`, firma v1+v2 con el certificado testkey, y presencia en DEX de:
 
 - IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`;
-- Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`.
+- Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`;
+- Adjuntos de imágenes: `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`.
 
-Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk`, borra el draft release de prueba (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-image-paste-wip-arm64.apk` (o nombre equivalente), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
 
 ## 7. Instalación y prueba real
 
@@ -228,7 +242,8 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-official-ki
    - placeholder, `/models` + `Search`, escritura/borrado/sugerencias con Gboard;
    - pegado compacto `[Pasted ~N lines]` y expansión de tokens;
    - **carga inicial simultánea de varias fotos/thumbnails, scroll con muchas imágenes, reaparición de imágenes ya vistas y salida a shell normal**;
-   - teclas extra contextuales (`extra-keys`/`extra-keys-shell`) en una sola fila y pegado desde ambos portapapeles.
+   - teclas extra contextuales (`extra-keys`/`extra-keys-shell`) en una sola fila y pegado desde ambos portapapeles;
+   - adjuntos de imágenes desde Gboard/portapapeles: chip `[Image N]`, archivo temporal en `cache/opencode-paste/`, pegado de texto intacto, composición/cursor y límites.
 
 ## 8. Si el parche nuevo necesita cambios
 
@@ -240,14 +255,19 @@ git diff <base-pr>..<commit-pr> -- \
   terminal-emulator/src/main terminal-emulator/src/test \
   > patches/0001-termux-kitty-graphics-pr5238.patch
 
-# 0002: nuestras capas sobre el PR aplicado (sin workflows)
-git diff <commit-pr-aplicado>..HEAD -- \
+# 0002: nuestras capas sobre el PR aplicado (sin workflows ni 0004)
+git diff <commit-pr-aplicado>..<commit-antes-de-imagenes> -- \
   app terminal-emulator terminal-view termux-shared \
   > patches/0002-termux-ime-dashboard-official.patch
 
 # 0003: CI sobre la base
 git diff <base-upstream>..HEAD -- .github/workflows \
   > patches/0003-ci-official-kitty-build.patch
+
+# 0004: adjuntos de imágenes (encima de 0002)
+git diff <commit-antes-de-imagenes>..HEAD -- \
+  app terminal-emulator terminal-view termux-shared \
+  > patches/0004-termux-ime-image-attachments.patch
 ```
 
-Comprueba en un checkout limpio que los tres aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
+Comprueba en un checkout limpio que los cuatro aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.

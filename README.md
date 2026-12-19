@@ -1,8 +1,9 @@
-# Termux + OpenCode IME/Gboard + Kitty oficial + dashboard (arm64)
+# Termux + OpenCode IME/Gboard + adjuntos de imágenes + Kitty oficial + dashboard (arm64)
 
 Guía reproducible y parches autocontenidos para reconstruir una build de **Termux** con:
 
 - **IME/Gboard completo para OpenCode**: sugerencias, autocorrección, dictado por voz, toque, portapapeles, pegado compacto atómico e historial, mediante un espejo del prompt sobre el `TerminalView` oficial.
+- **Adjuntos de imágenes desde el portapapeles**: Gboard entrega imágenes por Android Commit Content; Termux las guarda como archivo temporal y las adjunta reutilizando el pegado de rutas locales de OpenCode (`[Image N]`), sin Base64 en el prompt; el pegado de texto no cambia.
 - **Kitty graphics oficial** basado en el PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) (`APC _G`), sin código ni dependencias de Termux Launcher.
 - **Capa de renderizado y rendimiento propia** encima de esa base: colocaciones Kitty ancladas a filas, caché de imágenes decodificadas, decodificación asíncrona en workers, decodificación base64 en bloque, caché de filas con `RenderNode`, drenaje del PTY por lotes y modo de salida sincronizada (`DECSET 2026`).
 - **Dashboard Termux Home / inicio rápido** con overlay nativo opcional, botones de drawer, paleta de comandos, actualización registrada y sesiones recientes de OpenCode.
@@ -10,15 +11,16 @@ Guía reproducible y parches autocontenidos para reconstruir una build de **Term
 
 La implementación se aplica sobre `termux/termux-app` `master` en `e2b18af` (que ya incluye Sixel y TIFF), añade primero el contenido del PR `#5238` y encima nuestras capas. No requiere modificar OpenCode ni sus datos. La línea anterior basada en Termux Launcher queda preservada como referencia histórica en el fork privado, pero **esta línea no usa ni vendoriza código de Termux Launcher**.
 
-> **Estado de referencia verificado (2026-12-19):** rama `ime-opencode-official-kitty`, commit `714e216f` (tag `good/ime-kitty-official-1002-714e216`), build `0.118.3+714e216`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
+> **Estado de referencia verificado (2026-12-19):** rama `ime-opencode-official-kitty`, commit `c3a1f18f` (tag `good/ime-kitty-official-1002-c3a1f18`), build `0.118.3+ime-image-wip`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Validación inicial en dispositivo: captura pegada desde Gboard → adjunto `[Image 1]` y archivo temporal en `cache/opencode-paste/`. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
 
 ## Contenido
 
 | Ruta | Para qué sirve |
 |---|---|
 | [`patches/0001-termux-kitty-graphics-pr5238.patch`](patches/0001-termux-kitty-graphics-pr5238.patch) | Base Kitty graphics del PR oficial `#5238` de Kota Matsumoto (`@kotamat`) sobre `e2b18af`: `KittyImage`, parser/decoder `APC _G`, soporte en `TerminalBitmap`/`TerminalBuffer`/`TerminalEmulator` y sus tests. |
-| [`patches/0002-termux-ime-dashboard-official.patch`](patches/0002-termux-ime-dashboard-official.patch) | Nuestras capas sobre el renderer oficial + PR `#5238`: colocaciones Kitty ancladas a filas, caché de imágenes y decodificación asíncrona/en bloque, `TerminalRowCache`, batching de PTY, `DECSET 2026`, bloque IME/Gboard, dashboard/overlay/teclas contextuales y tests. |
+| [`patches/0002-termux-ime-dashboard-official.patch`](patches/0002-termux-ime-dashboard-official.patch) | Nuestras capas sobre el renderer oficial + PR `#5238`: colocaciones Kitty ancladas a filas, caché de imágenes y decodificación asíncrona/en bloque, `TerminalRowCache`, batching de PTY, `DECSET 2026`, bloque IME/Gboard, dashboard/overlay/teclas contextuales, correcciones de modificadores Ctrl/Alt y feedback de teclas extra, y tests. |
 | [`patches/0003-ci-official-kitty-build.patch`](patches/0003-ci-official-kitty-build.patch) | CI opcional: tests/build en la rama `ime-opencode-official-kitty` y subida del APK arm64 a un draft release `ime-opencode-1002-official-kitty-test`. |
+| [`patches/0004-termux-ime-image-attachments.patch`](patches/0004-termux-ime-image-attachments.patch) | Adjuntos de imágenes desde el portapapeles Android/Gboard: `EditorInfo.contentMimeTypes`, `InputConnection.commitContent` (API 25+), archivo temporal privado, pegado de rutas locales para que OpenCode cree sus adjuntos y espejo IME con `[Image N]`; incluye tests JVM de MIME/magic bytes/chips. |
 | [`patches/optional-opencode-media-blocks.patch`](patches/optional-opencode-media-blocks.patch) | Parche opcional de una línea para OpenCode cuando se usa una build de Termux solo con Sixel: thumbnails inline en `blocks` y visor en `auto`. No es necesario en esta build con Kitty. |
 | [`extras/termux-home/`](extras/termux-home/README.md) | Scripts opcionales del shell para el dashboard Termux Home (`~/bin/termux-home.sh`, `termux-dashboard`, `termux-update`), configuración y fragmento de `.bashrc`. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Espejo IME, pegado compacto, detección de prompt/placeholder, toque, historial, diálogos de búsqueda, dashboard y arquitectura general. |
@@ -41,7 +43,8 @@ La implementación se aplica sobre `termux/termux-app` `master` en `e2b18af` (qu
    - **Payload base64 en bloque**: `TerminalEmulator.append` detecta tramos de payload Kitty y `KittyImage.readImageBytes` decodifica cuartetos completos de una vez, contemplando cuartetos parciales entre lecturas del PTY (4 KB) y padding en el camino lento.
    - **Renderizado cacheado**: `TerminalRowCache` graba cada fila en un `RenderNode` (API ≥ 29, canvas hardware) y la reproduce mientras no cambie; la capa Kitty se dibuja después con un `drawBitmap` por placement.
    - **Flujo de salida**: `TerminalSession` drena el PTY en lotes con presupuesto de 4 ms por turno y respeta `DECSET 2026` (synchronized output, timeout 150 ms renovable mientras llegan datos). Los frames Kitty de OpenTUI se muestran completos y sin parpadeo.
-4. **IME/Gboard y dashboard**: bloque IME sobre el `TerminalView` oficial, `ImePromptText`, pegado compacto atómico, detección de OpenCode en primer plano, overlay nativo, drawer/paleta/acciones y teclas extra de una sola fila (`extra-keys` / `extra-keys-shell`).
+4. **IME/Gboard y dashboard**: bloque IME sobre el `TerminalView` oficial, `ImePromptText`, pegado compacto atómico, detección de OpenCode en primer plano, overlay nativo, drawer/paleta/acciones y teclas extra de una sola fila (`extra-keys` / `extra-keys-shell`). Incluye las correcciones de modificadores Ctrl/Alt del IME y del feedback visual de teclas extra.
+5. **Adjuntos de imágenes (parche 0004)**: `Api25ImageContent` declara los MIME de imagen aceptados y atiende `commitContent` de Gboard; `ImagePasteBridge` copia el URI a `cache/opencode-paste/`; `TerminalView` pega las rutas temporales mediante bracketed paste para que OpenCode ejecute su `resolvePastedAttachments` existente. `ImeImageAttachment` centraliza MIME/magic bytes y la etiqueta `[Image N]`; el texto pegado y los gestos del IME no cambian. Límite 20 MB / 32 rutas por lote (límites de OpenCode); formatos aceptados `png`, `jpeg`, `gif`, `webp`, `avif`.
 
 Ver [docs/RENDERING_KITTY.md](docs/RENDERING_KITTY.md) y [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) para el detalle.
 
@@ -64,11 +67,15 @@ git apply "$P/patches/0002-termux-ime-dashboard-official.patch"
 # Opcional: CI de la rama + draft release (revisa antes el tag/versionCode del workflow)
 git apply "$P/patches/0003-ci-official-kitty-build.patch"
 
+# Adjuntos de imágenes desde el portapapeles/Gboard
+git apply --check "$P/patches/0004-termux-ime-image-attachments.patch"
+git apply "$P/patches/0004-termux-ime-image-attachments.patch"
+
 git add -A
-git commit -m "feat: official writer + PR 5238 Kitty + IME/dashboard layers"
+git commit -m "feat: official writer + PR 5238 Kitty + IME/dashboard + image attachments"
 ```
 
-Los tres parches reproducen exactamente el árbol de la build de referencia `714e216f` (39 archivos, +8590/−88 contra `e2b18af`; parche 0001: 6 archivos del PR; parche 0002: 36 archivos entre app/terminal/shared; parche 0003: 2 workflows).
+Los cuatro parches reproducen exactamente el árbol de la build de referencia `c3a1f18f` (44 archivos, +9527/−105 contra `e2b18af`; parche 0001: 6 archivos del PR; parche 0002: 37 archivos entre app/terminal/shared; parche 0003: 2 workflows; parche 0004: 7 archivos de adjuntos de imágenes).
 
 Tests locales (en Termux o Linux):
 
@@ -114,7 +121,7 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `bash scripts/ve
 ## Actualización futura en 3 pasos
 
 1. Actualizar la base a `termux/termux-app` `master`/release nuevo y, si el PR `#5238` todavía no está fusionado, actualizar el parche 0001 al commit/PR vigente (si ya está fusionado en `master`, omitir 0001).
-2. Aplicar `0002-termux-ime-dashboard-official.patch` con `git apply --3way` y resolver conflictos conservando las capas propias: colocaciones Kitty ancladas a filas, cachés, asincronía, base64 en bloque, `DECSET 2026`, IME y dashboard. Ver [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
+2. Aplicar `0002-termux-ime-dashboard-official.patch` con `git apply --3way` y resolver conflictos conservando las capas propias: colocaciones Kitty ancladas a filas, cachés, asincronía, base64 en bloque, `DECSET 2026`, IME y dashboard; después aplicar `0004-termux-ime-image-attachments.patch` si se quieren los adjuntos de imágenes. Ver [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
 3. Ejecutar tests locales + CI, verificar APK con `scripts/verify-apk.sh`, actualizar `THIRD_PARTY_NOTICES.md` si cambia la procedencia y probar en dispositivo con la matriz de [docs/BUILD_TEST_VERIFY.md](docs/BUILD_TEST_VERIFY.md).
 
 ## Origen y licencia

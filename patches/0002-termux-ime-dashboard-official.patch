@@ -886,7 +886,7 @@ index 46cfeccb..f066bff5 100644
      android:textSize="14sp" />
 diff --git a/app/src/main/res/values-night/colors.xml b/app/src/main/res/values-night/colors.xml
 new file mode 100644
-index 00000000..8e8261fb
+index 00000000..f2c4e3e9
 --- /dev/null
 +++ b/app/src/main/res/values-night/colors.xml
 @@ -0,0 +1,16 @@
@@ -898,7 +898,7 @@ index 00000000..8e8261fb
 +    <color name="ui_extra_bg">#0B1220</color>
 +    <color name="ui_extra_text">#E2E8F0</color>
 +    <color name="ui_extra_active_bg">#3B82F6</color>
-+    <color name="ui_extra_active_text">#FFFFFF</color>
++    <color name="ui_extra_active_text">#FF0000</color>
 +
 +    <color name="ui_home_bg">#08101E</color>
 +    <color name="ui_home_card">#101B2E</color>
@@ -927,7 +927,7 @@ index 3fe66c18..35356f7d 100644
  
  </resources>
 diff --git a/app/src/main/res/values/colors.xml b/app/src/main/res/values/colors.xml
-index 045e125f..6849f7f0 100644
+index 045e125f..ff1c735d 100644
 --- a/app/src/main/res/values/colors.xml
 +++ b/app/src/main/res/values/colors.xml
 @@ -1,3 +1,16 @@
@@ -939,7 +939,7 @@ index 045e125f..6849f7f0 100644
 +    <color name="ui_extra_bg">#0F172A</color>
 +    <color name="ui_extra_text">#E2E8F0</color>
 +    <color name="ui_extra_active_bg">#2563EB</color>
-+    <color name="ui_extra_active_text">#FFFFFF</color>
++    <color name="ui_extra_active_text">#FF0000</color>
 +
 +    <color name="ui_home_bg">#F4F7FF</color>
 +    <color name="ui_home_card">#FFFFFF</color>
@@ -2334,10 +2334,10 @@ index 00000000..8f4c9de2
 +}
 diff --git a/terminal-view/src/main/java/com/termux/view/ImePromptText.java b/terminal-view/src/main/java/com/termux/view/ImePromptText.java
 new file mode 100644
-index 00000000..a7a8f293
+index 00000000..61f2dedb
 --- /dev/null
 +++ b/terminal-view/src/main/java/com/termux/view/ImePromptText.java
-@@ -0,0 +1,769 @@
+@@ -0,0 +1,790 @@
 +package com.termux.view;
 +
 +import com.termux.terminal.WcWidth;
@@ -3106,6 +3106,27 @@ index 00000000..a7a8f293
 +        }
 +        return new int[] { prefix, oldEnd, newEnd };
 +    }
++
++    /**
++     * Part of {@code inserted} that is new relative to the region it replaces. Used to tell
++     * which character Gboard just typed when it sends the whole composing word again.
++     */
++    public static String newlyInsertedText(String oldRegion, String inserted) {
++        String oldS = oldRegion == null ? "" : oldRegion;
++        String newS = inserted == null ? "" : inserted;
++        if (newS.isEmpty()) return "";
++        int prefix = 0;
++        int maxPrefix = Math.min(oldS.length(), newS.length());
++        while (prefix < maxPrefix && oldS.charAt(prefix) == newS.charAt(prefix)) prefix++;
++        int suffix = 0;
++        int maxSuffix = Math.min(oldS.length() - prefix, newS.length() - prefix);
++        while (suffix < maxSuffix
++                && oldS.charAt(oldS.length() - 1 - suffix)
++                == newS.charAt(newS.length() - 1 - suffix)) {
++            suffix++;
++        }
++        return newS.substring(prefix, newS.length() - suffix);
++    }
 +}
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
 index ff78131f..7e5980b7 100644
@@ -3392,7 +3413,7 @@ index 00000000..7086efba
 +    }
 +}
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-index f4f82ad7..1ab2c34a 100644
+index f4f82ad7..f23c63d3 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
 @@ -40,8 +40,23 @@ import androidx.annotation.RequiresApi;
@@ -3512,7 +3533,7 @@ index f4f82ad7..1ab2c34a 100644
                  // Some keyboards seems do not reset the internal state on TYPE_NULL.
                  // Affects mostly Samsung stock keyboards.
                  // https://github.com/termux/termux-app/issues/686
-@@ -339,12 +424,1629 @@ public final class TerminalView extends View {
+@@ -339,12 +424,1714 @@ public final class TerminalView extends View {
          // Note that IME_ACTION_NONE cannot be used as that makes it impossible to input newlines using the on-screen
          // keyboard on Android TV (see https://github.com/termux/termux-app/issues/221).
          outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN;
@@ -3548,6 +3569,10 @@ index f4f82ad7..1ab2c34a 100644
 +        // True while a menu/dialog hides the prompt. Its own text input (e.g. a search bar)
 +        // takes over the keyboard starting from an empty mirror instead of the old prompt text.
 +        private boolean mHiddenPromptUi = false;
++        // Set after consuming an extra-keys CTRL/ALT modifier together with IME-committed text.
++        // Pending callbacks from the same Gboard word are ignored and the IME is restarted so
++        // the composing state is discarded instead of leaving text in the prompt.
++        private boolean mSuppressImeTextUntilRestart = false;
 +        private String mCachedLayoutText = null;
 +        private int mCachedLayoutColumns = -1;
 +        private ImePromptText.Layout mCachedLayout = null;
@@ -4807,7 +4832,8 @@ index f4f82ad7..1ab2c34a 100644
 +                setMirroredEditorText(adopted, cursor);
 +                return true;
 +            }
-+
+ 
+-        return new BaseInputConnection(this, true) {
 +            /**
 +             * Verify that OpenCode actually placed the caret at the intended grapheme after an
 +             * optimized move (Ctrl+A/Ctrl+E touch/history path). If a user keybinding or timing
@@ -4904,8 +4930,7 @@ index f4f82ad7..1ab2c34a 100644
 +                return ImePromptText.visualColumnToOffset(
 +                    current, layout.rowStarts[prev], layout.rowEnds[prev], col);
 +            }
- 
--        return new BaseInputConnection(this, true) {
++
 +            private int promptMoveDownTarget(ImePromptText.Layout layout, String current, int cursor) {
 +                int len = current.length();
 +                int row = promptRowForIndex(layout, current, cursor);
@@ -5111,13 +5136,92 @@ index f4f82ad7..1ab2c34a 100644
 +                return value.replace("\r\n", "\n").replace('\r', '\n');
 +            }
 +
++            /** Range that setComposingText()/commitText() would replace in the mirror. */
++            private int[] currentImeReplaceRange(Editable content) {
++                if (content == null) return new int[]{0, 0};
++                int start = getComposingSpanStart(content);
++                int end = getComposingSpanEnd(content);
++                if (start < 0 || end < 0) {
++                    start = Selection.getSelectionStart(content);
++                    end = Selection.getSelectionEnd(content);
++                }
++                if (start < 0) start = content.length();
++                if (end < 0) end = start;
++                if (end < start) {
++                    int tmp = start;
++                    start = end;
++                    end = tmp;
++                }
++                start = Math.max(0, Math.min(start, content.length()));
++                end = Math.max(start, Math.min(end, content.length()));
++                return new int[]{start, end};
++            }
++
++            /**
++             * If Ctrl/Alt is latched on the extra keys row, send the newly typed IME text as a
++             * terminal shortcut instead of inserting it into the prompt mirror.
++             */
++            private boolean consumeImeModifierText(CharSequence text, int replaceStart, int replaceEnd) {
++                if (!mUseTextInputType || text == null || text.length() == 0) return false;
++                Editable content = getEditable();
++                String oldRegion = "";
++                if (content != null) {
++                    int start = Math.max(0, Math.min(replaceStart, content.length()));
++                    int end = Math.max(start, Math.min(replaceEnd, content.length()));
++                    oldRegion = content.subSequence(start, end).toString();
++                }
++                String added = ImePromptText.newlyInsertedText(oldRegion, text.toString());
++                if (added.isEmpty()) return false;
++                boolean ctrlDown = mClient.readControlKey();
++                boolean altDown = mClient.readAltKey();
++                if (!ctrlDown && !altDown) return false;
++                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
++                    mClient.logInfo(LOG_TAG, "IME: consume modifier ctrl=" + ctrlDown + " alt=" + altDown
++                        + " removed=\"" + oldRegion + "\" added=\"" + added + "\"");
++                }
++                mSuppressImeTextUntilRestart = true;
++                for (int i = 0; i < added.length(); ) {
++                    int codePoint = Character.codePointAt(added, i);
++                    i += Character.charCount(codePoint);
++                    inputCodePoint(KEY_EVENT_SOURCE_SOFT_KEYBOARD, codePoint, ctrlDown, altDown);
++                }
++                TerminalView.this.requestImeRestart();
++                return true;
++            }
++
++            /** Apply latched Ctrl/Alt to IME Backspace/Delete instead of editing the mirror. */
++            private boolean consumeImeModifierDelete(int beforeLength, int afterLength) {
++                if (!mUseTextInputType || (beforeLength <= 0 && afterLength <= 0)) return false;
++                boolean ctrlDown = mClient.readControlKey();
++                boolean altDown = mClient.readAltKey();
++                if (!ctrlDown && !altDown) return false;
++                mSuppressImeTextUntilRestart = true;
++                int keyMod = 0;
++                if (ctrlDown) keyMod |= KeyHandler.KEYMOD_CTRL;
++                if (altDown) keyMod |= KeyHandler.KEYMOD_ALT;
++                for (int i = 0; i < beforeLength; i++) {
++                    handleKeyCode(KeyEvent.KEYCODE_DEL, keyMod);
++                }
++                for (int i = 0; i < afterLength; i++) {
++                    handleKeyCode(KeyEvent.KEYCODE_FORWARD_DEL, keyMod);
++                }
++                TerminalView.this.requestImeRestart();
++                return true;
++            }
++
 +            @Override
 +            public boolean setComposingText(CharSequence text, int newCursorPosition) {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
 +                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
 +                    mClient.logInfo(LOG_TAG, "IME: setComposingText(\"" + text + "\", " + newCursorPosition + ")");
 +                }
 +                CharSequence value = mUseTextInputType ? normalizeImeText(text) : text;
++                if (mUseTextInputType) {
++                    Editable content = getEditable();
++                    int[] range = currentImeReplaceRange(content);
++                    if (consumeImeModifierText(value, range[0], range[1])) return true;
++                }
 +                boolean result = super.setComposingText(value, newCursorPosition);
 +                if (mUseTextInputType) syncEditorToTerminal();
 +                return result;
@@ -5126,6 +5230,7 @@ index f4f82ad7..1ab2c34a 100644
 +            @Override
 +            public boolean setComposingRegion(int start, int end) {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
 +                boolean result = super.setComposingRegion(start, end);
 +                if (mUseTextInputType) syncEditorToTerminal();
 +                return result;
@@ -5134,6 +5239,7 @@ index f4f82ad7..1ab2c34a 100644
              @Override
              public boolean finishComposingText() {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
                  if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG, "IME: finishComposingText()");
 +                if (mUseTextInputType) {
 +                    boolean result = super.finishComposingText();
@@ -5143,17 +5249,20 @@ index f4f82ad7..1ab2c34a 100644
                  super.finishComposingText();
  
                  sendTextToTerminal(getEditable());
-@@ -354,9 +2056,42 @@ public final class TerminalView extends View {
+@@ -354,9 +2141,45 @@ public final class TerminalView extends View {
  
              @Override
              public boolean commitText(CharSequence text, int newCursorPosition) {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
                  if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
                      mClient.logInfo(LOG_TAG, "IME: commitText(\"" + text + "\", " + newCursorPosition + ")");
                  }
 +                if (mUseTextInputType) {
 +                    CharSequence value = normalizeImeText(text);
 +                    String valueStr = value == null ? "" : value.toString();
++                    int[] range = currentImeReplaceRange(getEditable());
++                    if (consumeImeModifierText(value, range[0], range[1])) return true;
 +                    if (shouldRouteAsOpenCodePaste(valueStr)) {
 +                        Editable content = getEditable();
 +                        if (content != null) {
@@ -5186,19 +5295,21 @@ index f4f82ad7..1ab2c34a 100644
                  super.commitText(text, newCursorPosition);
  
                  if (mEmulator == null) return true;
-@@ -367,12 +2102,167 @@ public final class TerminalView extends View {
+@@ -367,12 +2190,173 @@ public final class TerminalView extends View {
                  return true;
              }
  
 +            @Override
 +            public boolean replaceText(int start, int end, CharSequence text, int newCursorPosition, TextAttribute textAttribute) {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
 +                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
 +                    mClient.logInfo(LOG_TAG, "IME: replaceText(" + start + ", " + end + ", \"" + text + "\", " + newCursorPosition + ")");
 +                }
 +                if (mUseTextInputType) {
 +                    CharSequence value = normalizeImeText(text);
 +                    String valueStr = value == null ? "" : value.toString();
++                    if (consumeImeModifierText(value, start, end)) return true;
 +                    if (shouldRouteAsOpenCodePaste(valueStr)) {
 +                        return pasteIntoMirrorRange(valueStr, start, end);
 +                    }
@@ -5310,9 +5421,11 @@ index f4f82ad7..1ab2c34a 100644
 +            @Override
 +            public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
 +                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
 +                    mClient.logInfo(LOG_TAG, "IME: deleteSurroundingTextInCodePoints(" + beforeLength + ", " + afterLength + ")");
 +                }
++                if (consumeImeModifierDelete(beforeLength, afterLength)) return true;
 +                if (mUseTextInputType) {
 +                    Editable content = getEditable();
 +                    if (content != null && content.length() > 0) {
@@ -5335,10 +5448,12 @@ index f4f82ad7..1ab2c34a 100644
              @Override
              public boolean deleteSurroundingText(int leftLength, int rightLength) {
 +                if (!isCurrentConnection()) return false;
++                if (mSuppressImeTextUntilRestart) return true;
                  if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
                      mClient.logInfo(LOG_TAG, "IME: deleteSurroundingText(" + leftLength + ", " + rightLength + ")");
                  }
 -                // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
++                if (consumeImeModifierDelete(leftLength, rightLength)) return true;
 +                if (mUseTextInputType) {
 +                    Editable content = getEditable();
 +                    if (content != null && content.length() > 0) {
@@ -5355,7 +5470,7 @@ index f4f82ad7..1ab2c34a 100644
                  KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
                  for (int i = 0; i < leftLength; i++) sendKeyEvent(deleteKey);
                  return super.deleteSurroundingText(leftLength, rightLength);
-@@ -434,7 +2324,114 @@ public final class TerminalView extends View {
+@@ -434,7 +2418,115 @@ public final class TerminalView extends View {
                  }
              }
  
@@ -5363,6 +5478,7 @@ index f4f82ad7..1ab2c34a 100644
 +        @Override
 +        public boolean performEditorAction(int actionCode) {
 +            if (!isCurrentConnection()) return false;
++            if (mSuppressImeTextUntilRestart) return true;
 +            if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
 +                mClient.logInfo(LOG_TAG, "IME: performEditorAction(" + actionCode + ")");
 +            }
@@ -5471,7 +5587,7 @@ index f4f82ad7..1ab2c34a 100644
      }
  
      @Override
-@@ -497,6 +2494,11 @@ public final class TerminalView extends View {
+@@ -497,6 +2589,11 @@ public final class TerminalView extends View {
  
          invalidate();
          if (mAccessibilityEnabled) setContentDescription(getText());
@@ -5483,7 +5599,7 @@ index f4f82ad7..1ab2c34a 100644
      }
  
      /** This must be called by the hosting activity in {@link Activity#onContextMenuClosed(Menu)}
-@@ -556,6 +2558,24 @@ public final class TerminalView extends View {
+@@ -556,6 +2653,24 @@ public final class TerminalView extends View {
      /** Send a single mouse event code to the terminal. */
      void sendMouseEventCode(MotionEvent e, int button, boolean pressed) {
          int[] columnAndRow = getColumnAndRow(e, false);
@@ -5508,19 +5624,28 @@ index f4f82ad7..1ab2c34a 100644
          int x = columnAndRow[0] + 1;
          int y = columnAndRow[1] + 1;
          if (pressed && (button == TerminalEmulator.MOUSE_WHEELDOWN_BUTTON || button == TerminalEmulator.MOUSE_WHEELUP_BUTTON)) {
-@@ -786,6 +2806,59 @@ public final class TerminalView extends View {
+@@ -786,13 +2901,68 @@ public final class TerminalView extends View {
          } else if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH) {
              return super.onKeyDown(keyCode, event);
          }
+-
+         final int metaState = event.getMetaState();
++        // Read the extra-keys one-shot modifier latches once and reuse the snapshot below;
++        // reading them again later would consume the latch before the key is encoded.
+         final boolean controlDown = event.isCtrlPressed() || mClient.readControlKey();
+         final boolean leftAltDown = (metaState & KeyEvent.META_ALT_LEFT_ON) != 0 || mClient.readAltKey();
+         final boolean shiftDown = event.isShiftPressed() || mClient.readShiftKey();
+         final boolean rightAltDownFromEvent = (metaState & KeyEvent.META_ALT_RIGHT_ON) != 0;
+ 
 +        if (mUseTextInputType && mTextInputConnection != null) {
 +            if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
 +                mClient.logInfo(LOG_TAG, "IME: onKeyDown intercept@" + System.identityHashCode(mTextInputConnection)
 +                    + " keyCode=" + keyCode);
 +            }
-+            boolean imeCtrl = event.isCtrlPressed() || mClient.readControlKey();
-+            boolean imeAlt = event.isAltPressed() || mClient.readAltKey();
-+            boolean imeShift = event.isShiftPressed() || mClient.readShiftKey();
-+            boolean imeMeta = (event.getMetaState()
++            boolean imeCtrl = controlDown;
++            boolean imeAlt = event.isAltPressed() || leftAltDown;
++            boolean imeShift = shiftDown;
++            boolean imeMeta = (metaState
 +                & (KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON | KeyEvent.META_META_RIGHT_ON)) != 0;
 +            boolean imePlain = !imeCtrl && !imeAlt && !imeShift && !imeMeta;
 +            if (keyCode == KeyEvent.KEYCODE_DEL && imePlain) {
@@ -5565,10 +5690,11 @@ index f4f82ad7..1ab2c34a 100644
 +                mTextInputConnection.scheduleMirrorResyncFromScreen();
 +            }
 +        }
- 
-         final int metaState = event.getMetaState();
-         final boolean controlDown = event.isCtrlPressed() || mClient.readControlKey();
-@@ -801,6 +2874,11 @@ public final class TerminalView extends View {
++
+         int keyMod = 0;
+         if (controlDown) keyMod |= KeyHandler.KEYMOD_CTRL;
+         if (event.isAltPressed() || leftAltDown) keyMod |= KeyHandler.KEYMOD_ALT;
+@@ -801,6 +2971,11 @@ public final class TerminalView extends View {
          // https://github.com/termux/termux-app/issues/731
          if (!event.isFunctionPressed() && handleKeyCode(keyCode, keyMod)) {
              if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) mClient.logInfo(LOG_TAG, "handleKeyCode() took key event");
@@ -5580,7 +5706,7 @@ index f4f82ad7..1ab2c34a 100644
              return true;
          }
  
-@@ -837,6 +2915,9 @@ public final class TerminalView extends View {
+@@ -837,6 +3012,9 @@ public final class TerminalView extends View {
                  mCombiningAccent = 0;
              }
              inputCodePoint(event.getDeviceId(), result, controlDown, leftAltDown);
@@ -5590,7 +5716,7 @@ index f4f82ad7..1ab2c34a 100644
          }
  
          if (mCombiningAccent != oldCombiningAccent) invalidate();
-@@ -845,6 +2926,7 @@ public final class TerminalView extends View {
+@@ -845,6 +3023,7 @@ public final class TerminalView extends View {
      }
  
      public void inputCodePoint(int eventSource, int codePoint, boolean controlDownFromEvent, boolean leftAltDownFromEvent) {
@@ -5598,7 +5724,7 @@ index f4f82ad7..1ab2c34a 100644
          if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
              mClient.logInfo(LOG_TAG, "inputCodePoint(eventSource=" + eventSource + ", codePoint=" + codePoint + ", controlDownFromEvent=" + controlDownFromEvent + ", leftAltDownFromEvent="
                  + leftAltDownFromEvent + ")");
-@@ -906,6 +2988,11 @@ public final class TerminalView extends View {
+@@ -906,6 +3085,11 @@ public final class TerminalView extends View {
  
              // If left alt, send escape before the code point to make e.g. Alt+B and Alt+F work in readline:
              mTermSession.writeCodePoint(altDown, codePoint);
@@ -5610,7 +5736,7 @@ index f4f82ad7..1ab2c34a 100644
          }
      }
  
-@@ -1463,6 +3550,10 @@ public final class TerminalView extends View {
+@@ -1463,6 +3647,10 @@ public final class TerminalView extends View {
      protected void onDetachedFromWindow() {
          super.onDetachedFromWindow();
  
@@ -5623,10 +5749,10 @@ index f4f82ad7..1ab2c34a 100644
              // android.view.WindowLeaked: Activity com.termux.app.TermuxActivity has leaked window android.widget.PopupWindow
 diff --git a/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java b/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
 new file mode 100644
-index 00000000..154b700f
+index 00000000..b3734f3b
 --- /dev/null
 +++ b/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,375 @@
 +package com.termux.view;
 +
 +import org.junit.Assert;
@@ -5987,6 +6113,20 @@ index 00000000..154b700f
 +        Assert.assertEquals(1 + thumbLight.length(), toneRange[1]);
 +        Assert.assertEquals(1 + thumbDark.length(), toneRange[2]);
 +    }
++
++    @Test
++    public void newlyInsertedTextFindsOnlyTheNewGboardCharacters() {
++        Assert.assertEquals("c", ImePromptText.newlyInsertedText("", "c"));
++        Assert.assertEquals("d", ImePromptText.newlyInsertedText("abc", "abcd"));
++        Assert.assertEquals("l", ImePromptText.newlyInsertedText("ho", "hol"));
++        Assert.assertEquals("b", ImePromptText.newlyInsertedText("ac", "abc"));
++        Assert.assertEquals("", ImePromptText.newlyInsertedText("abc", "abc"));
++        Assert.assertEquals("", ImePromptText.newlyInsertedText("abc", ""));
++        Assert.assertEquals("\ud83d\ude00",
++            ImePromptText.newlyInsertedText("a", "a\ud83d\ude00"));
++        Assert.assertEquals("b", ImePromptText.newlyInsertedText("\ud83d\ude00a", "\ud83d\ude00b"));
++        Assert.assertEquals("!", ImePromptText.newlyInsertedText("hola mundo", "hola mundo!"));
++    }
 +}
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysConstants.java
 index b747381c..1356448f 100644
@@ -6004,6 +6144,103 @@ index b747381c..1356448f 100644
          }};
  
          public static final ExtraKeyDisplayMap LESS_KNOWN_CHARACTERS_DISPLAY = new ExtraKeyDisplayMap() {{
+diff --git a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
+index 4fbbf1e1..8fa431f1 100644
+--- a/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
++++ b/termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java
+@@ -2,6 +2,7 @@ package com.termux.shared.termux.extrakeys;
+ 
+ import android.annotation.SuppressLint;
+ import android.content.Context;
++import android.content.res.ColorStateList;
+ import android.os.Build;
+ import android.os.Handler;
+ import android.os.Looper;
+@@ -143,6 +144,9 @@ public final class ExtraKeysView extends GridLayout {
+     /** Defines the default duration in milliseconds for {@link #mLongPressRepeatDelay}. */
+     public static final int DEFAULT_LONG_PRESS_REPEAT_DELAY = 80;
+ 
++    /** How long the pressed background stays visible after a quick tap. */
++    private static final long PRESSED_BACKGROUND_FLASH_MS = 50L;
++
+ 
+ 
+     /** The implementation of the {@link IExtraKeysView} that acts as a client for the {@link ExtraKeysView}. */
+@@ -402,7 +406,8 @@ public final class ExtraKeysView extends GridLayout {
+                 final ExtraKeyButton buttonInfo = buttons[row][col];
+ 
+                 MaterialButton button;
+-                if (isSpecialButton(buttonInfo)) {
++                boolean isSpecial = isSpecialButton(buttonInfo);
++                if (isSpecial) {
+                     button = createSpecialButton(buttonInfo.getKey(), true);
+                     if (button == null) return;
+                 } else {
+@@ -410,9 +415,19 @@ public final class ExtraKeysView extends GridLayout {
+                 }
+ 
+                 button.setText(buttonInfo.getDisplay());
+-                button.setTextColor(mButtonTextColor);
++                if (!isSpecial) button.setTextColor(mButtonTextColor);
+                 button.setAllCaps(mButtonTextAllCaps);
+                 button.setPadding(0, 0, 0, 0);
++                // Tint the existing button background while pressed instead of replacing or
++                // mutating its Drawable. View#setBackgroundColor() can mutate a ColorDrawable
++                // in place (leaving keys painted after release), while replacing a background
++                // loses MaterialButton's original tint. Restoring the saved tint list keeps
++                // the untouched look exact.
++                final ColorStateList normalBackgroundTint = button.getBackgroundTintList();
++                final ColorStateList pressedBackgroundTint =
++                    ColorStateList.valueOf(mButtonActiveBackgroundColor);
++                final Runnable restoreNormalBackground =
++                    () -> button.setBackgroundTintList(normalBackgroundTint);
+ 
+                 button.setOnClickListener(view -> {
+                     performExtraKeyButtonHapticFeedback(view, buttonInfo, button);
+@@ -422,7 +437,8 @@ public final class ExtraKeysView extends GridLayout {
+                 button.setOnTouchListener((view, event) -> {
+                     switch (event.getAction()) {
+                         case MotionEvent.ACTION_DOWN:
+-                            view.setBackgroundColor(mButtonActiveBackgroundColor);
++                            view.removeCallbacks(restoreNormalBackground);
++                            button.setBackgroundTintList(pressedBackgroundTint);
+                             // Start long press scheduled executors which will be stopped in next MotionEvent
+                             startScheduledExecutors(view, buttonInfo, button);
+                             return true;
+@@ -432,24 +448,29 @@ public final class ExtraKeysView extends GridLayout {
+                                 // Show popup on swipe up
+                                 if (mPopupWindow == null && event.getY() < 0) {
+                                     stopScheduledExecutors();
+-                                    view.setBackgroundColor(mButtonBackgroundColor);
++                                    view.removeCallbacks(restoreNormalBackground);
++                                    button.setBackgroundTintList(normalBackgroundTint);
+                                     showPopup(view, buttonInfo.getPopup());
+                                 }
+                                 if (mPopupWindow != null && event.getY() > 0) {
+-                                    view.setBackgroundColor(mButtonActiveBackgroundColor);
++                                    button.setBackgroundTintList(pressedBackgroundTint);
+                                     dismissPopup();
+                                 }
+                             }
+                             return true;
+ 
+                         case MotionEvent.ACTION_CANCEL:
+-                            view.setBackgroundColor(mButtonBackgroundColor);
+                             stopScheduledExecutors();
++                            view.removeCallbacks(restoreNormalBackground);
++                            view.postDelayed(restoreNormalBackground, PRESSED_BACKGROUND_FLASH_MS);
+                             return true;
+ 
+                         case MotionEvent.ACTION_UP:
+-                            view.setBackgroundColor(mButtonBackgroundColor);
+                             stopScheduledExecutors();
++                            // Keep the pressed feedback visible briefly even for very quick taps
++                            // before returning to the untouched background.
++                            view.removeCallbacks(restoreNormalBackground);
++                            view.postDelayed(restoreNormalBackground, PRESSED_BACKGROUND_FLASH_MS);
+                             // If ACTION_UP up was not from a repetitive key or was with a key with a popup button
+                             if (mLongPressCount == 0 || mPopupWindow != null) {
+                                 // Trigger popup button click if swipe up complete
 diff --git a/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java b/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java
 index dd935f3a..8a0af0b5 100644
 --- a/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java

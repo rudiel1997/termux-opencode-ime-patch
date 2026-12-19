@@ -1,0 +1,948 @@
+diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
+index efb7480c..2684e221 100644
+--- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
++++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java
+@@ -31,6 +31,7 @@ import com.termux.terminal.TerminalColors;
+ import com.termux.terminal.TerminalSession;
+ import com.termux.terminal.TerminalSessionClient;
+ import com.termux.terminal.TextStyle;
++import com.termux.view.TerminalView;
+ 
+ import java.io.File;
+ import java.io.FileInputStream;
+@@ -191,9 +192,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
+     public void onPasteTextFromClipboard(@Nullable TerminalSession session) {
+         if (!mActivity.isVisible()) return;
+ 
++        TerminalView terminalView = mActivity.getTerminalView();
++        if (terminalView != null && terminalView.pasteImageFromClipboard()) return;
+         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
+-        if (text != null)
+-            mActivity.getTerminalView().pasteText(text);
++        if (text != null && terminalView != null)
++            terminalView.pasteText(text);
+     }
+ 
+     @Override
+diff --git a/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java b/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
+index 3a9714da..1d5b5f3c 100644
+--- a/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
++++ b/app/src/main/java/com/termux/app/terminal/TermuxTerminalViewClient.java
+@@ -32,6 +32,7 @@ import com.termux.shared.activities.ReportActivity;
+ import com.termux.shared.models.ReportInfo;
+ import com.termux.app.models.UserAction;
+ import com.termux.app.terminal.io.KeyboardShortcut;
++import com.termux.view.TerminalView;
+ import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
+ import com.termux.shared.data.DataUtils;
+ import com.termux.shared.logger.Logger;
+@@ -794,9 +795,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
+         if (session == null) return;
+         if (!session.isRunning()) return;
+ 
++        TerminalView terminalView = mActivity.getTerminalView();
++        if (terminalView != null && terminalView.pasteImageFromClipboard()) return;
+         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
+-        if (text != null)
+-            mActivity.getTerminalView().pasteText(text);
++        if (text != null && terminalView != null)
++            terminalView.pasteText(text);
+     }
+ 
+ }
+diff --git a/terminal-view/src/main/java/com/termux/view/Api25ImageContent.java b/terminal-view/src/main/java/com/termux/view/Api25ImageContent.java
+new file mode 100644
+index 00000000..1a856db1
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/Api25ImageContent.java
+@@ -0,0 +1,78 @@
++package com.termux.view;
++
++import android.os.Build;
++import android.os.Bundle;
++import android.view.inputmethod.EditorInfo;
++import android.view.inputmethod.InputConnection;
++import android.view.inputmethod.InputConnectionWrapper;
++import android.view.inputmethod.InputContentInfo;
++import android.content.ClipDescription;
++
++import androidx.annotation.RequiresApi;
++
++/**
++ * Android 7.1+ Commit Content bridge.
++ *
++ * <p>Kept in its own class so devices below API 25 never load {@link InputContentInfo} while
++ * Termux still supports minSdk 21.</p>
++ */
++@RequiresApi(api = Build.VERSION_CODES.N_MR1)
++final class Api25ImageContent {
++
++    private Api25ImageContent() {}
++
++    static void configureEditorInfo(EditorInfo outAttrs) {
++        outAttrs.contentMimeTypes = ImeImageAttachment.acceptedMimeTypes();
++    }
++
++    static InputConnection wrap(InputConnection target, TerminalView view, Object token) {
++        return new Wrapper(target, view, token);
++    }
++
++    private static final class Wrapper extends InputConnectionWrapper {
++        private final TerminalView mView;
++        private final Object mToken;
++
++        Wrapper(InputConnection target, TerminalView view, Object token) {
++            super(target, false);
++            mView = view;
++            mToken = token;
++        }
++
++        @Override
++        public boolean commitContent(InputContentInfo inputContentInfo, int flags, Bundle opts) {
++            if (inputContentInfo == null) return false;
++            String mimeType = null;
++            ClipDescription description = inputContentInfo.getDescription();
++            if (description != null && description.getMimeTypeCount() > 0) {
++                mimeType = description.getMimeType(0);
++            }
++            if (!mView.canAcceptImeImage(mToken, mimeType)) return false;
++
++            boolean requestedPermission = false;
++            try {
++                if ((flags & InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
++                    inputContentInfo.requestPermission();
++                    requestedPermission = true;
++                }
++            } catch (Exception e) {
++                mView.logImagePasteFailure(mToken, "permission: " + e.getClass().getSimpleName());
++                return false;
++            }
++
++            final InputContentInfo info = inputContentInfo;
++            final Runnable releasePermission = requestedPermission
++                ? () -> {
++                    try {
++                        info.releasePermission();
++                    } catch (Exception ignored) {
++                        // The system also releases the grant when the InputContentInfo is collected.
++                    }
++                }
++                : null;
++            boolean queued = mView.enqueueImeImage(mToken, inputContentInfo.getContentUri(), mimeType, releasePermission);
++            if (!queued && releasePermission != null) releasePermission.run();
++            return queued;
++        }
++    }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java b/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java
+new file mode 100644
+index 00000000..11a22bb0
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java
+@@ -0,0 +1,204 @@
++package com.termux.view;
++
++import android.content.Context;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.Looper;
++
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.InputStream;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++import java.util.concurrent.RejectedExecutionException;
++import java.util.concurrent.atomic.AtomicInteger;
++
++/**
++ * Copies IME-committed images into app-private temporary files on a worker thread.
++ *
++ * <p>OpenCode runs as the same Android UID and reads the resulting path when Termux pastes it
++ * in bracketed-paste mode. No image bytes or Base64 are ever sent through the prompt.</p>
++ */
++final class ImagePasteBridge {
++
++    interface Listener {
++        /** Main thread. {@code path} belongs to this bridge and must be kept or deleted by the listener. */
++        void onImageStaged(Object token, String path, long byteCount);
++
++        /** Main thread. The temporary file, if any, has already been deleted. */
++        void onImageFailed(Object token, String reason);
++    }
++
++    private static final String DIRECTORY_NAME = "opencode-paste";
++    private static final String FILE_PREFIX = "pasted-";
++    private static final long PART_PRUNE_AGE_MS = 60L * 60L * 1000L;
++    private static final long FILE_PRUNE_AGE_MS = 7L * 24L * 60L * 60L * 1000L;
++
++    private final Context mContext;
++    private final Listener mListener;
++    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
++    private final AtomicInteger mSequence = new AtomicInteger();
++    private final ExecutorService mExecutor = Executors.newSingleThreadExecutor(runnable -> {
++        Thread thread = new Thread(runnable, "termux-image-paste");
++        thread.setDaemon(true);
++        return thread;
++    });
++    private volatile boolean mShutdown;
++    private long mLastPruneMs;
++
++    ImagePasteBridge(Context context, Listener listener) {
++        mContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
++        mListener = listener;
++    }
++
++    void enqueue(Uri uri, String mimeType, Object token, Runnable releasePermission) {
++        if (mShutdown) {
++            postRelease(releasePermission);
++            return;
++        }
++        try {
++            mExecutor.execute(() -> copyImage(uri, mimeType, token, releasePermission));
++        } catch (RejectedExecutionException e) {
++            postRelease(releasePermission);
++        }
++    }
++
++    void shutdown() {
++        mShutdown = true;
++        mExecutor.shutdownNow();
++    }
++
++    private void postRelease(Runnable releasePermission) {
++        if (releasePermission == null) return;
++        if (Looper.myLooper() == Looper.getMainLooper()) {
++            runRelease(releasePermission);
++        } else {
++            mMainHandler.post(() -> runRelease(releasePermission));
++        }
++    }
++
++    private static void runRelease(Runnable releasePermission) {
++        try {
++            releasePermission.run();
++        } catch (Exception ignored) {
++            // The IME owns the temporary URI grant; failure to release it must not affect the paste.
++        }
++    }
++
++    private File ensureDirectory() {
++        File directory = new File(mContext.getCacheDir(), DIRECTORY_NAME);
++        if (!directory.exists()) directory.mkdirs();
++        return directory;
++    }
++
++    private void pruneOldFiles(File directory) {
++        long now = System.currentTimeMillis();
++        if (mLastPruneMs != 0 && now - mLastPruneMs < PART_PRUNE_AGE_MS) return;
++        mLastPruneMs = now;
++        try {
++            File[] files = directory.listFiles();
++            if (files == null) return;
++            for (File file : files) {
++                if (file == null || !file.isFile()) continue;
++                String name = file.getName();
++                long ageLimit = name.endsWith(".part") ? PART_PRUNE_AGE_MS : FILE_PRUNE_AGE_MS;
++                if (now - file.lastModified() > ageLimit) file.delete();
++            }
++        } catch (Exception ignored) {
++            // Cache pruning is best effort; never block an image paste on it.
++        }
++    }
++
++    private void copyImage(Uri uri, String mimeType, Object token, Runnable releasePermission) {
++        File tempFile = null;
++        File finalFile = null;
++        boolean success = false;
++        try {
++            if (mShutdown) return;
++            if (uri == null) {
++                notifyFailure(token, "missing content URI");
++                return;
++            }
++            File directory = ensureDirectory();
++            pruneOldFiles(directory);
++            String baseName = FILE_PREFIX + System.currentTimeMillis() + "-" + mSequence.incrementAndGet();
++            tempFile = new File(directory, baseName + ".part");
++
++            byte[] header = new byte[32];
++            int headerLength = 0;
++            long total = 0;
++            try (InputStream in = mContext.getContentResolver().openInputStream(uri)) {
++                if (in == null) {
++                    notifyFailure(token, "unable to open content URI");
++                    return;
++                }
++                try (FileOutputStream out = new FileOutputStream(tempFile)) {
++                    byte[] buffer = new byte[16 * 1024];
++                    int read;
++                    while ((read = in.read(buffer)) != -1) {
++                        if (read == 0) continue;
++                        total += read;
++                        if (total > ImeImageAttachment.MAX_IMAGE_BYTES) {
++                            notifyFailure(token, "image exceeds OpenCode attachment limit");
++                            return;
++                        }
++                        if (headerLength < header.length) {
++                            int take = Math.min(read, header.length - headerLength);
++                            System.arraycopy(buffer, 0, header, headerLength, take);
++                            headerLength += take;
++                        }
++                        out.write(buffer, 0, read);
++                    }
++                    out.flush();
++                }
++            }
++            if (total <= 0) {
++                notifyFailure(token, "empty image");
++                return;
++            }
++            String extension = ImeImageAttachment.extensionForImageBytes(header, headerLength, mimeType);
++            if (extension == null) {
++                notifyFailure(token, "unsupported image format");
++                return;
++            }
++            finalFile = new File(directory, baseName + extension);
++            if (!tempFile.renameTo(finalFile)) {
++                finalFile = null;
++                notifyFailure(token, "unable to stage temporary image");
++                return;
++            }
++            tempFile = null;
++            success = true;
++            if (mShutdown) {
++                finalFile.delete();
++                return;
++            }
++            final File stagedFile = finalFile;
++            final long byteCount = total;
++            mMainHandler.post(() -> {
++                if (mShutdown) {
++                    stagedFile.delete();
++                    return;
++                }
++                mListener.onImageStaged(token, stagedFile.getAbsolutePath(), byteCount);
++            });
++        } catch (Exception e) {
++            if (!mShutdown) {
++                String message = e.getClass().getSimpleName();
++                if (e.getMessage() != null) message += ": " + e.getMessage();
++                notifyFailure(token, message);
++            }
++        } finally {
++            if (tempFile != null) tempFile.delete();
++            if (!success && finalFile != null) finalFile.delete();
++            postRelease(releasePermission);
++        }
++    }
++
++    private void notifyFailure(Object token, String reason) {
++        if (mShutdown) return;
++        mMainHandler.post(() -> {
++            if (!mShutdown) mListener.onImageFailed(token, reason);
++        });
++    }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java b/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java
+new file mode 100644
+index 00000000..cf2fca9b
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java
+@@ -0,0 +1,175 @@
++package com.termux.view;
++
++import java.util.Locale;
++
++/**
++ * Pure helpers for images pasted through Android's Commit Content API.
++ *
++ * <p>Termux only stages the received bytes in a temporary file and pastes that path into
++ * OpenCode. OpenCode's existing local-attachment path ({@code resolvePastedAttachments})
++ * reads the file, creates its own attachment state, and shows an {@code [Image N]} chip.
++ * Keeping MIME/extension and mirror-label logic here makes those rules JVM-testable.</p>
++ */
++public final class ImeImageAttachment {
++
++    private ImeImageAttachment() {}
++
++    /** OpenCode's MAX_LOCAL_ATTACHMENT_BYTES for one pasted attachment group. */
++    public static final long MAX_IMAGE_BYTES = 20L * 1024L * 1024L;
++
++    /** OpenCode's MAX_PASTED_FILEPATHS for one paste event. */
++    public static final int MAX_BATCH_FILES = 32;
++
++    /**
++     * Image types OpenCode resolves from a local path extension. The order is only the order
++     * advertised to the IME.
++     */
++    private static final String[] ACCEPTED_MIME_TYPES = {
++        "image/png",
++        "image/jpeg",
++        "image/gif",
++        "image/webp",
++        "image/avif",
++    };
++
++    public static String[] acceptedMimeTypes() {
++        return ACCEPTED_MIME_TYPES.clone();
++    }
++
++    /** Normalize a MIME type, dropping parameters and aliases for the formats we accept. */
++    public static String normalizeMimeType(String mimeType) {
++        if (mimeType == null) return null;
++        int semicolon = mimeType.indexOf(';');
++        String value = (semicolon >= 0 ? mimeType.substring(0, semicolon) : mimeType)
++            .trim().toLowerCase(Locale.ROOT);
++        if ("image/jpg".equals(value) || "image/pjpeg".equals(value)) return "image/jpeg";
++        if ("image/x-png".equals(value)) return "image/png";
++        return value;
++    }
++
++    public static boolean isAcceptedMimeType(String mimeType) {
++        return extensionForMimeType(mimeType) != null;
++    }
++
++    /** File extension OpenCode maps to an image attachment, or null when unsupported. */
++    public static String extensionForMimeType(String mimeType) {
++        String mime = normalizeMimeType(mimeType);
++        if (mime == null) return null;
++        switch (mime) {
++            case "image/png":
++                return ".png";
++            case "image/jpeg":
++                return ".jpg";
++            case "image/gif":
++                return ".gif";
++            case "image/webp":
++                return ".webp";
++            case "image/avif":
++                return ".avif";
++            default:
++                return null;
++        }
++    }
++
++    /**
++     * Pick the file extension from the image's magic bytes, falling back to its declared MIME.
++     * OpenCode resolves pasted local attachments by extension, so the staged file must carry a
++     * supported extension matching the actual bytes whenever possible.
++     */
++    public static String extensionForImageBytes(byte[] header, int length, String declaredMimeType) {
++        if (isPng(header, length)) return ".png";
++        if (isJpeg(header, length)) return ".jpg";
++        if (isGif(header, length)) return ".gif";
++        if (isWebp(header, length)) return ".webp";
++        if (isAvif(header, length)) return ".avif";
++        return extensionForMimeType(declaredMimeType);
++    }
++
++    private static boolean hasAt(byte[] data, int length, int offset, int... expected) {
++        if (data == null || offset < 0 || offset + expected.length > length || offset + expected.length > data.length) {
++            return false;
++        }
++        for (int i = 0; i < expected.length; i++) {
++            if ((data[offset + i] & 0xFF) != (expected[i] & 0xFF)) return false;
++        }
++        return true;
++    }
++
++    private static boolean isPng(byte[] data, int length) {
++        return hasAt(data, length, 0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A);
++    }
++
++    private static boolean isJpeg(byte[] data, int length) {
++        return hasAt(data, length, 0, 0xFF, 0xD8, 0xFF);
++    }
++
++    private static boolean isGif(byte[] data, int length) {
++        return hasAt(data, length, 0, 'G', 'I', 'F', '8', '7', 'a')
++            || hasAt(data, length, 0, 'G', 'I', 'F', '8', '9', 'a');
++    }
++
++    private static boolean isWebp(byte[] data, int length) {
++        return hasAt(data, length, 0, 'R', 'I', 'F', 'F')
++            && hasAt(data, length, 8, 'W', 'E', 'B', 'P');
++    }
++
++    private static boolean isAvif(byte[] data, int length) {
++        if (!hasAt(data, length, 4, 'f', 't', 'y', 'p')) return false;
++        int limit = Math.min(length == 0 ? (data == null ? 0 : data.length) : length, data == null ? 0 : data.length);
++        // Major brand at 8..11, then compatible brands from 16 in 4-byte steps.
++        for (int offset = 8; offset + 4 <= limit; offset += 4) {
++            if (offset == 12) offset = 16;
++            if (hasAt(data, limit, offset, 'a', 'v', 'i', 'f')
++                || hasAt(data, limit, offset, 'a', 'v', 'i', 's')) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /**
++     * Mirror text OpenCode will insert for image attachments: an incrementing {@code [Image N] }
++     * chip per attachment. OpenCode numbers each kind from the highest existing chip in the
++     * current draft, so scan the mirror for existing image labels first.
++     */
++    public static String mirrorAttachmentText(String currentText, int imageCount) {
++        if (imageCount <= 0) return "";
++        int next = highestImageLabel(currentText) + 1;
++        StringBuilder out = new StringBuilder();
++        for (int i = 0; i < imageCount; i++) {
++            out.append("[Image ").append(next + i).append("] ");
++        }
++        return out.toString();
++    }
++
++    /** Highest N found in an existing {@code [Image N]} token, or 0 when none exist. */
++    public static int highestImageLabel(String text) {
++        if (text == null || text.isEmpty()) return 0;
++        final String prefix = "[Image ";
++        int highest = 0;
++        int from = 0;
++        while (from < text.length()) {
++            int start = text.indexOf(prefix, from);
++            if (start < 0) break;
++            int digitsStart = start + prefix.length();
++            int digitsEnd = digitsStart;
++            while (digitsEnd < text.length()) {
++                char c = text.charAt(digitsEnd);
++                if (c < '0' || c > '9') break;
++                digitsEnd++;
++            }
++            if (digitsEnd > digitsStart && digitsEnd < text.length() && text.charAt(digitsEnd) == ']') {
++                try {
++                    int value = Integer.parseInt(text.substring(digitsStart, digitsEnd));
++                    if (value > highest) highest = value;
++                } catch (NumberFormatException ignored) {
++                    // Ignore unreasonably long digit runs.
++                }
++                from = digitsEnd + 1;
++            } else {
++                from = start + 1;
++            }
++        }
++        return highest;
++    }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+index f23c63d3..925ae59e 100644
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -4,8 +4,10 @@ import android.annotation.SuppressLint;
+ import android.annotation.TargetApi;
+ import android.app.Activity;
+ import android.content.ClipData;
++import android.content.ClipDescription;
+ import android.content.ClipboardManager;
+ import android.content.Context;
++import android.net.Uri;
+ import android.graphics.Canvas;
+ import android.graphics.Typeface;
+ import android.os.Build;
+@@ -49,6 +51,7 @@ import android.view.inputmethod.TextAttribute;
+ import org.json.JSONObject;
+ import org.json.JSONTokener;
+ import java.io.ByteArrayOutputStream;
++import java.io.File;
+ import java.io.FileInputStream;
+ import java.io.InputStream;
+ import java.nio.charset.StandardCharsets;
+@@ -79,6 +82,16 @@ public final class TerminalView extends View {
+      */
+     private boolean mUseTextInputType = false;
+     private TerminalInputConnection mTextInputConnection;
++    private ImagePasteBridge mImagePasteBridge;
++    private final List<String> mPendingImagePaths = new ArrayList<>();
++    private long mPendingImageBytes = 0;
++    private long mNextImageFlushAtMs = 0;
++    private final Runnable mImageFlushRunnable = new Runnable() {
++        @Override
++        public void run() {
++            flushPendingImagePastes();
++        }
++    };
+     // Prompt text mirrored to the last IME connection, kept across InputConnection re-creation
+     // (e.g. returning from Android Home) so Backspace/suggestions stay in sync with the terminal.
+     private String mPersistedText = "";
+@@ -122,6 +135,7 @@ public final class TerminalView extends View {
+ 
+     public void setUseTextInputType(boolean useTextInputType) {
+         if (useTextInputType != mUseTextInputType) {
++            clearPendingImagePastes();
+             resetImeMirrorState();
+         }
+         mUseTextInputType = useTextInputType;
+@@ -134,6 +148,136 @@ public final class TerminalView extends View {
+         mEmulator.paste(text);
+     }
+ 
++    private ImagePasteBridge ensureImagePasteBridge() {
++        if (mImagePasteBridge == null) {
++            mImagePasteBridge = new ImagePasteBridge(getContext(), new ImagePasteBridge.Listener() {
++                @Override
++                public void onImageStaged(Object token, String path, long byteCount) {
++                    if (token != null && token == mTermSession && mUseTextInputType && mEmulator != null
++                            && mTermSession.isRunning() && mTextInputConnection != null
++                            && mTextInputConnection.isPromptReadyForAttachment()) {
++                        queueStagedImage(path, byteCount);
++                    } else {
++                        new File(path).delete();
++                    }
++                }
++
++                @Override
++                public void onImageFailed(Object token, String reason) {
++                    logImagePasteFailure(token, reason);
++                }
++            });
++        }
++        return mImagePasteBridge;
++    }
++
++    private void queueStagedImage(String path, long byteCount) {
++        if (path == null) return;
++        if (!mPendingImagePaths.isEmpty()
++                && (mPendingImagePaths.size() >= ImeImageAttachment.MAX_BATCH_FILES
++                    || mPendingImageBytes + byteCount > ImeImageAttachment.MAX_IMAGE_BYTES)) {
++            flushPendingImagePastes();
++            // Let OpenCode consume the previous paste before another batch arrives.
++            mNextImageFlushAtMs = SystemClock.uptimeMillis() + 500L;
++        }
++        mPendingImagePaths.add(path);
++        mPendingImageBytes += byteCount;
++        long delay = 50L;
++        long now = SystemClock.uptimeMillis();
++        if (mNextImageFlushAtMs > now) delay = Math.max(delay, mNextImageFlushAtMs - now);
++        removeCallbacks(mImageFlushRunnable);
++        postDelayed(mImageFlushRunnable, delay);
++    }
++
++    private void clearPendingImagePastes() {
++        removeCallbacks(mImageFlushRunnable);
++        for (String path : mPendingImagePaths) {
++            if (path != null) new File(path).delete();
++        }
++        mPendingImagePaths.clear();
++        mPendingImageBytes = 0;
++        mNextImageFlushAtMs = 0;
++    }
++
++    private void flushPendingImagePastes() {
++        removeCallbacks(mImageFlushRunnable);
++        if (mPendingImagePaths.isEmpty()) return;
++        if (!mUseTextInputType || mEmulator == null || mTermSession == null || !mTermSession.isRunning()
++                || mTextInputConnection == null || !mTextInputConnection.isPromptReadyForAttachment()) {
++            clearPendingImagePastes();
++            return;
++        }
++        List<String> paths = new ArrayList<>(mPendingImagePaths);
++        mPendingImagePaths.clear();
++        mPendingImageBytes = 0;
++        mNextImageFlushAtMs = 0;
++        if (!mTextInputConnection.injectImageAttachmentPaths(paths)) {
++            for (String path : paths) new File(path).delete();
++        }
++    }
++
++    boolean canAcceptImeImage(Object token, String mimeType) {
++        return token != null && token == mTextInputConnection && mUseTextInputType && mEmulator != null
++            && mTermSession != null && mTermSession.isRunning()
++            && mTextInputConnection.isPromptReadyForAttachment()
++            && ImeImageAttachment.isAcceptedMimeType(mimeType);
++    }
++
++    boolean enqueueImeImage(Object token, Uri uri, String mimeType, Runnable releasePermission) {
++        if (!canAcceptImeImage(token, mimeType)) return false;
++        ensureImagePasteBridge().enqueue(uri, mimeType, mTermSession, releasePermission);
++        return true;
++    }
++
++    void logImagePasteFailure(Object token, String reason) {
++        if (mClient != null && (token == null || token == mTermSession)) {
++            mClient.logInfo(LOG_TAG, "IME: image paste failed: " + reason);
++        }
++    }
++
++    /**
++     * Stage image items from the Android clipboard and attach them through OpenCode's paste path.
++     * Returns false when the clipboard has no compatible image so callers keep their text flow.
++     */
++    public boolean pasteImageFromClipboard() {
++        if (!mUseTextInputType || mEmulator == null || mTextInputConnection == null) return false;
++        ClipboardManager clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
++        if (clipboardManager == null) return false;
++        ClipData clipData;
++        try {
++            clipData = clipboardManager.getPrimaryClip();
++        } catch (Exception e) {
++            return false;
++        }
++        if (clipData == null) return false;
++        ClipDescription description = clipData.getDescription();
++        boolean queued = false;
++        for (int i = 0; i < clipData.getItemCount(); i++) {
++            ClipData.Item item = clipData.getItemAt(i);
++            if (item == null) continue;
++            Uri uri = item.getUri();
++            if (uri == null && item.getIntent() != null) uri = item.getIntent().getData();
++            if (uri == null) continue;
++            String mimeType = null;
++            try {
++                mimeType = getContext().getContentResolver().getType(uri);
++            } catch (Exception ignored) {
++                // Fall back to the ClipDescription MIME below.
++            }
++            if (mimeType == null && description != null) {
++                try {
++                    if (i < description.getMimeTypeCount()) mimeType = description.getMimeType(i);
++                    if (mimeType == null && description.getMimeTypeCount() > 0) mimeType = description.getMimeType(0);
++                } catch (Exception ignored) {
++                    // Treat an unreadable ClipDescription as an unsupported item.
++                }
++            }
++            if (!ImeImageAttachment.isAcceptedMimeType(mimeType)) continue;
++            if (enqueueImeImage(mTextInputConnection, uri, mimeType, null)) queued = true;
++        }
++        return queued;
++    }
++
+ 
+ 
+     private TextSelectionCursorController mTextSelectionCursorController;
+@@ -372,6 +516,7 @@ public final class TerminalView extends View {
+         mTermSession = session;
+         mEmulator = null;
+         mCombiningAccent = 0;
++        clearPendingImagePastes();
+         if (mUseTextInputType) {
+             resetImeMirrorState();
+         }
+@@ -429,6 +574,9 @@ public final class TerminalView extends View {
+             outAttrs.imeOptions |= EditorInfo.IME_ACTION_SEND;
+             outAttrs.initialSelStart = initialCursor;
+             outAttrs.initialSelEnd = initialCursor;
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
++                Api25ImageContent.configureEditorInfo(outAttrs);
++            }
+         }
+ 
+         if (mTextInputConnection != null) mTextInputConnection.deactivate();
+@@ -439,6 +587,9 @@ public final class TerminalView extends View {
+                 + " useText=" + mUseTextInputType + " inputType=0x" + Integer.toHexString(outAttrs.inputType)
+                 + " imeOptions=0x" + Integer.toHexString(outAttrs.imeOptions));
+         }
++        if (mUseTextInputType && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
++            return Api25ImageContent.wrap(mTextInputConnection, this, mTextInputConnection);
++        }
+         return mTextInputConnection;
+     }
+ 
+@@ -1991,6 +2142,63 @@ public final class TerminalView extends View {
+                 return true;
+             }
+ 
++            private boolean isPromptReadyForAttachment() {
++                if (mEmulator == null) return false;
++                String[] rows = readScreenRows();
++                int lastTextRow = findPromptLastTextRow(rows);
++                if (lastTextRow < 0 || !promptHasInputFocus(rows, lastTextRow)) return false;
++                return !"hidden".equals(buildPromptSignature(rows));
++            }
++
++            private boolean injectImageAttachmentPaths(List<String> paths) {
++                if (paths == null || paths.isEmpty() || paths.size() > ImeImageAttachment.MAX_BATCH_FILES) {
++                    return false;
++                }
++                if (!isCurrentConnection() || !mUseTextInputType || mEmulator == null) return false;
++                if (!isPromptReadyForAttachment()) return false;
++                Editable content = getEditable();
++                if (content == null) return false;
++                markLocalImeAction();
++                int start = Selection.getSelectionStart(content);
++                int end = Selection.getSelectionEnd(content);
++                if (start < 0) start = content.length();
++                if (end < 0) end = start;
++                if (end < start) {
++                    int tmp = start;
++                    start = end;
++                    end = tmp;
++                }
++                removeComposingSpans(content);
++                if (start != end) {
++                    content.delete(start, end);
++                    Selection.setSelection(content, start);
++                    syncEditorToTerminal();
++                }
++                String beforePaste = content.toString();
++                start = Math.max(0, Math.min(start, beforePaste.length()));
++                // One bracketed paste for the whole batch: OpenCode attaches every path in order.
++                mEmulator.paste(TextUtils.join(" ", paths));
++                String mirrorText = ImeImageAttachment.mirrorAttachmentText(beforePaste, paths.size());
++                removeComposingSpans(content);
++                content.insert(start, mirrorText);
++                removeComposingSpans(content);
++                int newPos = start + mirrorText.length();
++                Selection.setSelection(content, newPos);
++                String current = content.toString();
++                reconcilePastedTokenPayloads(beforePaste, current);
++                mSyncedText = current;
++                mCursorPos = newPos;
++                mPersistedText = current;
++                mPersistedCursor = newPos;
++                mLocalEditGraceLength = Math.max(mLocalEditGraceLength, current.length());
++                resetHistoryState();
++                notifyImeSelection();
++                // Reload Gboard with OpenCode's [Image N] chips and the caret after them.
++                TerminalView.this.requestImeRestart();
++                scheduleMirrorCheck();
++                return true;
++            }
++
+             /** Read prompt.paste from OpenCode's cli.json; compact is the default. */
+             private boolean isOpenCodeCompactPasteEnabled() {
+                 String path = getContext().getApplicationInfo().dataDir
+@@ -2504,6 +2712,7 @@ public final class TerminalView extends View {
+ 
+         void resetEditorState(boolean restartIme) {
+             markLocalImeAction();
++            TerminalView.this.clearPendingImagePastes();
+             TerminalView.this.removeCallbacks(mMirrorCheckRunnable);
+             mMirrorCheckPosted = false;
+             TerminalView.this.removeCallbacks(mCaretVerifyRunnable);
+@@ -2732,13 +2941,15 @@ public final class TerminalView extends View {
+                 if (action == MotionEvent.ACTION_DOWN) showContextMenu();
+                 return true;
+             } else if (event.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) {
+-                ClipboardManager clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+-                ClipData clipData = clipboardManager.getPrimaryClip();
+-                if (clipData != null) {
+-                    ClipData.Item clipItem = clipData.getItemAt(0);
+-                    if (clipItem != null) {
+-                        CharSequence text = clipItem.coerceToText(getContext());
+-                        if (!TextUtils.isEmpty(text)) mEmulator.paste(text.toString());
++                if (!pasteImageFromClipboard()) {
++                    ClipboardManager clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
++                    ClipData clipData = clipboardManager.getPrimaryClip();
++                    if (clipData != null) {
++                        ClipData.Item clipItem = clipData.getItemAt(0);
++                        if (clipItem != null) {
++                            CharSequence text = clipItem.coerceToText(getContext());
++                            if (!TextUtils.isEmpty(text)) mEmulator.paste(text.toString());
++                        }
+                     }
+                 }
+             } else if (mEmulator.isMouseTrackingActive()) { // BUTTON_PRIMARY.
+@@ -2920,6 +3131,11 @@ public final class TerminalView extends View {
+             boolean imeMeta = (metaState
+                 & (KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON | KeyEvent.META_META_RIGHT_ON)) != 0;
+             boolean imePlain = !imeCtrl && !imeAlt && !imeShift && !imeMeta;
++            if (imeCtrl && !imeAlt && !imeShift && !imeMeta && keyCode == KeyEvent.KEYCODE_V
++                    && event.getRepeatCount() == 0 && pasteImageFromClipboard()) {
++                invalidate();
++                return true;
++            }
+             if (keyCode == KeyEvent.KEYCODE_DEL && imePlain) {
+                 if (mTextInputConnection.deleteBackwardInEditor()) {
+                     invalidate();
+@@ -3649,6 +3865,11 @@ public final class TerminalView extends View {
+ 
+         removeCallbacks(mImeRestartRunnable);
+         mImeRestartPosted = false;
++        clearPendingImagePastes();
++        if (mImagePasteBridge != null) {
++            mImagePasteBridge.shutdown();
++            mImagePasteBridge = null;
++        }
+         if (mTextInputConnection != null) mTextInputConnection.deactivate();
+ 
+         if (mTextSelectionCursorController != null) {
+diff --git a/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java b/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java
+new file mode 100644
+index 00000000..6e52bc1d
+--- /dev/null
++++ b/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java
+@@ -0,0 +1,83 @@
++package com.termux.view;
++
++import org.junit.Assert;
++import org.junit.Test;
++
++import java.nio.charset.StandardCharsets;
++
++public class ImeImageAttachmentTest {
++
++    private static byte[] bytes(int... values) {
++        byte[] result = new byte[values.length];
++        for (int i = 0; i < values.length; i++) result[i] = (byte) values[i];
++        return result;
++    }
++
++    @Test
++    public void acceptsOnlyFormatsOpenCodeCanAttachFromLocalPath() {
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("image/png"));
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("IMAGE/JPEG; charset=binary"));
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("image/jpg"));
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("image/x-png"));
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("image/gif"));
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("image/webp"));
++        Assert.assertTrue(ImeImageAttachment.isAcceptedMimeType("image/avif"));
++        Assert.assertFalse(ImeImageAttachment.isAcceptedMimeType("image/heic"));
++        Assert.assertFalse(ImeImageAttachment.isAcceptedMimeType("text/plain"));
++        Assert.assertFalse(ImeImageAttachment.isAcceptedMimeType(null));
++        Assert.assertEquals(".jpg", ImeImageAttachment.extensionForMimeType("image/jpeg"));
++    }
++
++    @Test
++    public void detectsExtensionsFromMagicBytes() {
++        Assert.assertEquals(".png", ImeImageAttachment.extensionForImageBytes(
++            bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0), 9, null));
++        Assert.assertEquals(".jpg", ImeImageAttachment.extensionForImageBytes(
++            bytes(0xFF, 0xD8, 0xFF, 0xE0), 4, null));
++        Assert.assertEquals(".gif", ImeImageAttachment.extensionForImageBytes(
++            "GIF89a".getBytes(StandardCharsets.US_ASCII), 6, null));
++        Assert.assertEquals(".webp", ImeImageAttachment.extensionForImageBytes(
++            "RIFF0000WEBPVP8 ".getBytes(StandardCharsets.US_ASCII), 16, null));
++        Assert.assertEquals(".avif", ImeImageAttachment.extensionForImageBytes(
++            bytes(0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0), 16, null));
++    }
++
++    @Test
++    public void fallsBackToDeclaredMimeWhenMagicIsUnknown() {
++        Assert.assertEquals(".webp", ImeImageAttachment.extensionForImageBytes(
++            "not-an-image".getBytes(StandardCharsets.US_ASCII), 12, "image/webp"));
++        Assert.assertEquals(".jpg", ImeImageAttachment.extensionForImageBytes(
++            "not-an-image".getBytes(StandardCharsets.US_ASCII), 12, "image/jpeg"));
++        Assert.assertNull(ImeImageAttachment.extensionForImageBytes(
++            "not-an-image".getBytes(StandardCharsets.US_ASCII), 12, "image/heic"));
++    }
++
++    @Test
++    public void mirrorAttachmentTextUsesNextOpenCodeImageLabel() {
++        Assert.assertEquals("[Image 1] ", ImeImageAttachment.mirrorAttachmentText("", 1));
++        Assert.assertEquals("[Image 2] ", ImeImageAttachment.mirrorAttachmentText("hola [Image 1] ", 1));
++        Assert.assertEquals("[Image 4] [Image 5] ",
++            ImeImageAttachment.mirrorAttachmentText("[Image 3] [Image 1] ", 2));
++        Assert.assertEquals("", ImeImageAttachment.mirrorAttachmentText("[Image 9] ", 0));
++    }
++
++    @Test
++    public void highestImageLabelIgnoresMalformedOrOtherKindTokens() {
++        Assert.assertEquals(0, ImeImageAttachment.highestImageLabel(null));
++        Assert.assertEquals(0, ImeImageAttachment.highestImageLabel("[Image ] [Image x] [Video 7]"));
++        Assert.assertEquals(12, ImeImageAttachment.highestImageLabel("[Image 2] [Image 12] [Image 3]"));
++        Assert.assertEquals(7, ImeImageAttachment.highestImageLabel("text[Image 7]more"));
++    }
++
++    @Test
++    public void acceptedMimeTypesAreAdvertisedAsACopy() {
++        String[] first = ImeImageAttachment.acceptedMimeTypes();
++        String[] second = ImeImageAttachment.acceptedMimeTypes();
++        Assert.assertNotNull(first);
++        Assert.assertTrue(first.length >= 5);
++        Assert.assertArrayEquals(first, second);
++        first[0] = "text/plain";
++        Assert.assertEquals("image/png", second[0]);
++        Assert.assertEquals("image/png", ImeImageAttachment.acceptedMimeTypes()[0]);
++    }
++}

@@ -8,10 +8,11 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `714e216f`:
+Resultado esperado en la referencia `c3a1f18f`:
 
-- `:terminal-view`: **14 tests** (`ImePromptTextTest`), 0 fallos.
+- `:terminal-view`: **21 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 6), 0 fallos.
 - `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
+- Total local: **250 tests**, 0 fallos.
 
 `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64 que descarga Gradle; esa tarea se valida en CI Linux. Para comprobar solo la compilación Java de la app en Termux puede usarse el `aapt2` de Termux:
 
@@ -31,7 +32,7 @@ El workflow `patches/0003-ci-official-kitty-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia (`714e216f`):
+Runs de referencia históricos (`714e216f`; el commit `c3a1f18f` aún no tiene run de CI propio):
 
 - Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
 - Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
@@ -84,17 +85,18 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia `0.118.3+714e216`) |
+| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+ime-image-wip`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi` y `findPastedTokens` en alguna `classes*.dex` |
 | Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
 | Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache` y `readImageBytes` en alguna `classes*.dex` |
-| SHA-256 de referencia | `8cf1645888e0e613e00a3fe3d8490ee5fcef128caea3b7cd00272431e2f06992` |
+| Código adjuntos de imágenes | `ImeImageAttachment`, `ImagePasteBridge` y `Api25ImageContent` en alguna `classes*.dex` |
+| SHA-256 de referencia | `34924ea024791070203788b2e30ed17ed8b0104262052b554916ba802a2bdee5` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` se conserva como respaldo, pero no es esta línea.
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-image-paste-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y la build previa `termux-ime-opencode-1002-official-kitty-arm64.apk` se conservan como respaldo, pero no son esta build.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -179,6 +181,17 @@ Mediciones de referencia de esta línea:
 - Captura real con 30 PNG 1920×1080 en 10 tandas de 3 (build `a833ed3`, antes del fast path base64): 1560 frames, 31 janky (1,99 %), legacy 114 (7,31 %), p50 6 ms, p90 9 ms, p95 10 ms, p99 14 ms, GPU p50 2 ms/p99 4 ms, `High input latency` 1122, PSS ~126 MB, sin crashes.
 - Benchmark JVM de decodificación base64 (`714e216f`): 2 097 152 caracteres → 51,2 ms por carácter frente a 2,5 ms en bloque (~20×).
 - Confirmación del usuario tras `714e216f`: la primera carga de varias imágenes y el scroll mejoraron significativamente.
+
+### 6.5.1 Adjuntos de imágenes desde el portapapeles (`c3a1f18f`)
+
+1. Copia una imagen en Android (captura de pantalla, visor de fotos, navegador, etc.) y abre el prompt de OpenCode con Gboard visible.
+2. Pulsa la sugerencia/panel de portapapeles de Gboard: debe aparecer un chip `[Image N]` en el prompt (sin ruta ni Base64 visibles) y el cursor debe quedar después del espacio del chip; al enviar, OpenCode debe recibir el adjunto.
+3. Verifica que en `cache/opencode-paste/` se crea un archivo `.png/.jpg/.gif/.webp/.avif` privado de Termux; la ruta no debe aparecer como texto en el prompt.
+4. Repite desde las acciones de Termux (`PASTE`, menú de pegado, `Ctrl+Alt+V`, botón central del ratón o `Ctrl+V` con OpenCode al frente): si el portapapeles contiene imagen compatible, debe adjuntar; si contiene texto, debe seguir el pegado normal actual.
+5. Con texto ya escrito (incluida composición/acentos/emoji): pega una imagen y comprueba que no se pierde el texto, que el cursor queda tras `[Image N] ` y que Gboard sigue sincronizado al seguir escribiendo o borrar. Prueba también selección de texto y pegado de texto normal después.
+6. Si Gboard permite seleccionar varias imágenes, prueba que se encolen/adjunten todas en orden (límites de OpenCode: 32 rutas / 20 MB por lote); si no aparece la opción, anota que Gboard no la ofrece en ese dispositivo/versión.
+7. Comprueba que un formato no soportado (p. ej. HEIC) o una imagen >20 MB no pega una ruta como texto ni altera el comportamiento previo.
+8. Validación inicial registrada: captura pegada desde Gboard → `[Image 1]` y archivo `/data/user/0/com.termux/cache/opencode-paste/pasted-1797713997839-2.jpg`; el usuario confirmó que la imagen se ve correctamente en OpenCode.
 
 ### 6.6 Menús, picker y sesiones
 

@@ -4,7 +4,7 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de tres capas:
+Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de cuatro capas:
 
 1. **Base Kitty oficial (parche `0001-termux-kitty-graphics-pr5238.patch`)**: contenido del PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) de Kota Matsumoto (`@kotamat`), commit de la PR `27eea1b9` (aplicado como `fed55ef6`). Añade `KittyImage`, `TerminalEmulator.doApcKittyGraphics`, `TerminalBitmap.buildForKittyImage`, soporte en `TerminalBuffer` y tests `KittyGraphicsTest`; conserva Sixel, iTerm y TIFF del upstream.
 2. **Capas propias de renderizado/rendimiento e IME/dashboard (parche `0002-termux-ime-dashboard-official.patch`)**:
@@ -15,7 +15,8 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
    - **Flujo de salida**: `TerminalSession` drena el PTY en lotes de hasta 64 KB con presupuesto de 4 ms por turno y respeta `DECSET 2026` (hold con timeout 150 ms renovable).
    - **IME/Gboard sobre el `TerminalView` oficial**:
      - `TerminalView.java`: bloque IME completo (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), `pasteText()` y `requestImeRestart()`.
-     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 14 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
+     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 15 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
+     - Correcciones de modificadores Ctrl/Alt del IME y feedback visual de teclas extra (`ExtraKeysView.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`/`TermuxSharedProperties.java`).
      - `TerminalBuffer.java`: `getScreenRowText(int)` añadido para leer filas renderizadas; el resto de cambios de buffer son la capa de placements Kitty.
      - `TerminalBitmap.java`: `decodeKittyImageSource(...)` para el bitmap fuente de Kitty; se conserva `decodeByteArray(...)` con detección TIFF del upstream.
      - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador, overlay nativo de inicio, dashboard/acciones rápidas, paleta de comandos, toggle `show_native_home` y apertura directa del dashboard en el arranque en frío.
@@ -23,8 +24,13 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
      - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
      - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
      - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
-     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 14 en `terminal-view`.
+     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 21 en `terminal-view`.
 3. **CI opcional (parche `0003-ci-official-kitty-build.patch`)**: añade la rama `ime-opencode-official-kitty` al CI y el draft release `ime-opencode-1002-official-kitty-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
+4. **Adjuntos de imágenes desde el portapapeles (parche `0004-termux-ime-image-attachments.patch`)**:
+   - `Api25ImageContent.java`: wrapper API 25+ de `InputConnection` que declara `EditorInfo.contentMimeTypes` y atiende `commitContent(InputContentInfo, flags, opts)`; pide/libera el permiso temporal de lectura.
+   - `ImagePasteBridge.java`: copia el URI de contenido a un archivo `.png/.jpg/.gif/.webp/.avif` en `cache/opencode-paste/` con límite de 20 MB, validando magic bytes/MIME y limpiando temporales antiguos.
+   - `ImeImageAttachment.java`: mapeo MIME/extensión, detección por cabecera y predicción de etiquetas `[Image N]` para el espejo.
+   - `TerminalView.java`: encola lotes (máx. 32 rutas / 20 MB), pega las rutas temporales con bracketed paste para que OpenCode ejecute su `resolvePastedAttachments` existente y actualiza el espejo/cursor; también cubre pegado de Termux (`PASTE`, `Ctrl+Alt+V`, `Ctrl+V`, botón central) solo cuando hay imagen compatible. `ImeImageAttachmentTest.java` añade 6 tests JVM.
 
 ## Flujo general
 
@@ -239,6 +245,14 @@ En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 - Gboard suele pegar por `commitText`/`replaceText` en vez de usar `doPaste()`: `shouldRouteAsOpenCodePaste()` detecta textos multilínea o compactos y los envía por `pasteIntoMirrorRange()` con el rango de selección/composición real, de modo que también reciben bracketed paste y compactación de OpenCode.
 - Tras el pegado se reinicia el IME para que Gboard recargue sugerencias/dictado con el token y el caret correctos.
 
+### Adjuntos de imágenes desde el portapapeles
+
+- Cuando OpenCode está en primer plano, `onCreateInputConnection()` declara los MIME de imagen aceptados (`image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`) y devuelve el wrapper `Api25ImageContent` en API ≥ 25.
+- Gboard entrega una imagen pegada mediante `InputConnection.commitContent`; el wrapper pide permiso temporal y `ImagePasteBridge` copia el contenido a un archivo temporal privado en `cache/opencode-paste/`, aceptando solo imágenes que OpenCode puede adjuntar por extensión y hasta 20 MB.
+- `TerminalView` agrupa hasta 32 rutas / 20 MB y pega la lista de rutas con bracketed paste (`mEmulator.paste(...)`). OpenCode la procesa en su `onPaste` → `resolvePastedAttachments` existente: lee el archivo, crea su estado de adjunto y muestra el chip `[Image N] `; nunca se pega Base64 en el prompt.
+- El espejo IME predice los chips y el cursor, conserva el texto de una composición activa y se sincroniza con el frame real de OpenCode; si el formato no es compatible o falla la lectura, se descarta sin inyectar texto. El pegado de texto (`commitText`/`replaceText`) y las acciones sin imagen quedan intactos.
+- En Gboard, la imagen se ofrece solo si el IME respeta Commit Content; la selección múltiple de Gboard y los formatos no soportados (p. ej. HEIC) quedan fuera del camino automático.
+
 ## 9. Dashboard Termux Home e inicio rápido
 
 La app Termux añade UI y lógica para el dashboard, separada del espejo IME:
@@ -266,3 +280,4 @@ La app Termux añade UI y lógica para el dashboard, separada del espejo IME:
 - Los prefijos de placeholder son los de OpenCode actual (`Ask anything… "…"`, `Run a command… "…"`). Si se localizan o cambian, actualizar `ImePromptText.isPromptPlaceholderLine` y el test correspondiente.
 - Los logs de diagnóstico dependen del toggle de Termux y del nivel de log; si se quiere una build 100% sin código de diagnóstico, eliminarlos explícitamente antes de publicar (no recomendado si se quiere depurar).
 - `versionCode` y firma deben respetarse para actualizar sin desinstalar. La build actual usa `versionCode 1002` (referencia de esta línea de pruebas); si el dispositivo tiene instalado un `versionCode` mayor, hay que subir el nuestro antes de instalar encima.
+- Los adjuntos de imágenes dependen de `EditorInfo.contentMimeTypes`/`commitContent` (API ≥ 25, Gboard con Commit Content), de los formatos de extensión que OpenCode reconoce en `resolvePastedAttachments` y de sus límites (20 MB / 32 rutas por paste). Gboard puede ofrecer también GIF/stickers al declarar tipos de imagen; si molesta, hay que acotar los MIME o validar el origen. La composición activa y la multiselección real de Gboard deben validarse en dispositivo tras cambios de Gboard/OpenCode.
