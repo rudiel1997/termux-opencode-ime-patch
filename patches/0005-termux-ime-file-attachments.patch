@@ -1,0 +1,1206 @@
+diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
+index 6763bffa..67030d83 100644
+--- a/app/src/main/java/com/termux/app/TermuxActivity.java
++++ b/app/src/main/java/com/termux/app/TermuxActivity.java
+@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
+ import android.app.AlertDialog;
+ import android.content.ActivityNotFoundException;
+ import android.content.BroadcastReceiver;
++import android.content.ClipData;
+ import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.Intent;
+@@ -70,7 +71,9 @@ import androidx.viewpager.widget.ViewPager;
+ 
+ import java.io.FileInputStream;
+ import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.List;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
+ 
+@@ -206,6 +209,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+     private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
+     private static final int CONTEXT_MENU_SHARE_SELECTED_TEXT = 10;
+     private static final int CONTEXT_MENU_AUTOFILL_USERNAME = 11;
++    private static final int CONTEXT_MENU_ATTACH_FILES = 12;
++    private static final int REQUEST_CODE_OPEN_DOCUMENT = 1001;
+     private static final int CONTEXT_MENU_AUTOFILL_PASSWORD = 2;
+     private static final int CONTEXT_MENU_RESET_TERMINAL_ID = 3;
+     private static final int CONTEXT_MENU_KILL_PROCESS_ID = 4;
+@@ -701,6 +706,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         menu.add(Menu.NONE, CONTEXT_MENU_SHARE_TRANSCRIPT_ID, Menu.NONE, R.string.action_share_transcript);
+         if (!DataUtils.isNullOrEmpty(mTerminalView.getStoredSelectedText()))
+             menu.add(Menu.NONE, CONTEXT_MENU_SHARE_SELECTED_TEXT, Menu.NONE, R.string.action_share_selected_text);
++        if (mIsOpencodeForeground)
++            menu.add(Menu.NONE, CONTEXT_MENU_ATTACH_FILES, Menu.NONE, R.string.action_attach_files);
+         if (autoFillEnabled)
+             menu.add(Menu.NONE, CONTEXT_MENU_AUTOFILL_USERNAME, Menu.NONE, R.string.action_autofill_username);
+         if (autoFillEnabled)
+@@ -735,6 +742,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+             case CONTEXT_MENU_SHARE_SELECTED_TEXT:
+                 mTermuxTerminalViewClient.shareSelectedText();
+                 return true;
++            case CONTEXT_MENU_ATTACH_FILES:
++                launchDocumentPicker();
++                return true;
+             case CONTEXT_MENU_AUTOFILL_USERNAME:
+                 mTerminalView.requestAutoFillUsername();
+                 return true;
+@@ -774,6 +784,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         mTerminalView.onContextMenuClosed(menu);
+     }
+ 
++    private void launchDocumentPicker() {
++        if (!mIsOpencodeForeground) return;
++        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
++        intent.addCategory(Intent.CATEGORY_OPENABLE);
++        intent.setType("*/*");
++        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
++        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
++        try {
++            startActivityForResult(intent, REQUEST_CODE_OPEN_DOCUMENT);
++        } catch (ActivityNotFoundException e) {
++            Logger.logStackTraceWithMessage(LOG_TAG, "No document picker activity found", e);
++            showToast(getString(R.string.msg_attach_files_no_picker), false);
++        }
++    }
++
+     private void showKillSessionDialog(TerminalSession session) {
+         if (session == null) return;
+ 
+@@ -859,6 +884,21 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         Logger.logVerbose(LOG_TAG, "onActivityResult: requestCode: " + requestCode + ", resultCode: "  + resultCode + ", data: "  + IntentUtils.getIntentString(data));
+         if (requestCode == PermissionUtils.REQUEST_GRANT_STORAGE_PERMISSION) {
+             requestStoragePermission(true);
++        } else if (requestCode == REQUEST_CODE_OPEN_DOCUMENT) {
++            if (resultCode != RESULT_OK || data == null || mTerminalView == null) return;
++            List<Uri> uris = new ArrayList<>();
++            ClipData clipData = data.getClipData();
++            if (clipData != null) {
++                for (int i = 0; i < clipData.getItemCount(); i++) {
++                    ClipData.Item item = clipData.getItemAt(i);
++                    if (item != null && item.getUri() != null) uris.add(item.getUri());
++                }
++            }
++            Uri single = data.getData();
++            if (single != null && !uris.contains(single)) uris.add(single);
++            if (!uris.isEmpty() && !mTerminalView.attachFilesFromPicker(uris)) {
++                showToast(getString(R.string.msg_attach_files_unavailable), false);
++            }
+         }
+     }
+ 
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index e16c44bd..7deb384f 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -96,6 +96,9 @@
+     <string name="action_share_selected_text">Share selected text</string>
+     <string name="title_share_selected_text">Terminal Text</string>
+     <string name="title_share_selected_text_with">Send selected text to:</string>
++    <string name="action_attach_files">Adjuntar archivos…</string>
++    <string name="msg_attach_files_unavailable">No se pudo adjuntar: OpenCode no está listo</string>
++    <string name="msg_attach_files_no_picker">No se encontró selector de archivos</string>
+ 
+     <string name="action_autofill_username">Autofill username</string>
+     <string name="action_autofill_password">Autofill password</string>
+diff --git a/terminal-view/src/main/java/com/termux/view/AndroidFilePathResolver.java b/terminal-view/src/main/java/com/termux/view/AndroidFilePathResolver.java
+new file mode 100644
+index 00000000..b3b744ce
+--- /dev/null
++++ b/terminal-view/src/main/java/com/termux/view/AndroidFilePathResolver.java
+@@ -0,0 +1,226 @@
++package com.termux.view;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.database.Cursor;
++import android.net.Uri;
++import android.os.Build;
++import android.os.Environment;
++import android.provider.DocumentsContract;
++import android.provider.MediaStore;
++
++import java.io.File;
++
++/**
++ * Best-effort resolver from a Storage Access Framework URI to a real filesystem path that
++ * OpenCode can read. Cloud providers without a local file return null.
++ */
++final class AndroidFilePathResolver {
++
++    private AndroidFilePathResolver() {}
++
++    static String resolveRealPath(Context context, Uri uri) {
++        if (context == null || uri == null) return null;
++        try {
++            String scheme = uri.getScheme();
++            if ("file".equalsIgnoreCase(scheme)) {
++                return existingFile(uri.getPath());
++            }
++            if (!"content".equalsIgnoreCase(scheme)) return null;
++
++            ContentResolver resolver = context.getContentResolver();
++            String authority = uri.getAuthority();
++            String documentId = null;
++            try {
++                if (DocumentsContract.isDocumentUri(context, uri)) {
++                    documentId = DocumentsContract.getDocumentId(uri);
++                }
++            } catch (Exception ignored) {
++                // Some providers do not implement DocumentsContract; fall through to generic queries.
++            }
++
++            String path = null;
++            if (authority != null) {
++                if ("com.android.externalstorage.documents".equals(authority)) {
++                    path = fromExternalStorage(documentId);
++                } else if ("com.android.providers.downloads.documents".equals(authority)) {
++                    path = fromDownloads(resolver, documentId);
++                } else if ("com.android.providers.media.documents".equals(authority)
++                        || (authority.contains("media") && documentId != null)) {
++                    path = fromMediaDocument(resolver, documentId);
++                } else if ("com.termux.documents".equals(authority)) {
++                    path = existingFile(documentId);
++                }
++            }
++            path = existingFile(path);
++            if (path != null) return path;
++
++            if (documentId != null) {
++                if (documentId.startsWith("/")) {
++                    path = existingFile(documentId);
++                    if (path != null) return path;
++                }
++                if (documentId.startsWith("raw:")) {
++                    path = existingFile(documentId.substring(4));
++                    if (path != null) return path;
++                }
++            }
++
++            // Last resort: some providers expose the underlying _data column on their content URI.
++            path = queryDataColumn(resolver, uri, null, null);
++            if (path != null) return path;
++
++            // Some document URIs embed the real filesystem path in the URI itself.
++            String uriPath = uri.getPath();
++            if (uriPath != null && uriPath.startsWith("/")) {
++                return existingFile(uriPath);
++            }
++        } catch (Exception ignored) {
++            // Resolution is best effort; callers warn and skip when no real path is available.
++        }
++        return null;
++    }
++
++    private static String fromExternalStorage(String documentId) {
++        if (documentId == null) return null;
++        int colon = documentId.indexOf(':');
++        if (colon < 0) return null;
++        String volume = documentId.substring(0, colon);
++        String relative = documentId.substring(colon + 1);
++        if (relative.startsWith("/")) relative = relative.substring(1);
++        String root;
++        if ("primary".equalsIgnoreCase(volume)) {
++            root = Environment.getExternalStorageDirectory().getAbsolutePath();
++        } else if ("home".equalsIgnoreCase(volume)) {
++            return null;
++        } else {
++            root = "/storage/" + volume;
++        }
++        return existingFile(root + "/" + relative);
++    }
++
++    private static String fromDownloads(ContentResolver resolver, String documentId) {
++        if (documentId == null) return null;
++        if (documentId.startsWith("raw:")) return existingFile(documentId.substring(4));
++        String id = documentId;
++        if (id.startsWith("msf:") || id.startsWith("msd:")) id = id.substring(4);
++        if (!isNumeric(id)) return null;
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++            String path = queryMediaStorePath(resolver, MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
++            if (path != null) return path;
++        }
++        return queryMediaStorePath(resolver, MediaStore.Files.getContentUri("external"), id);
++    }
++
++    private static String fromMediaDocument(ContentResolver resolver, String documentId) {
++        if (documentId == null) return null;
++        if (documentId.startsWith("raw:")) return existingFile(documentId.substring(4));
++        int colon = documentId.indexOf(':');
++        if (colon < 0) {
++            if (isNumeric(documentId)) {
++                return queryMediaStorePath(resolver, MediaStore.Files.getContentUri("external"), documentId);
++            }
++            return null;
++        }
++        String type = documentId.substring(0, colon).toLowerCase();
++        String id = documentId.substring(colon + 1);
++        if (!isNumeric(id)) return null;
++        switch (type) {
++            case "image":
++            case "images":
++                return queryMediaStorePath(resolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
++            case "video":
++            case "videos":
++                return queryMediaStorePath(resolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
++            case "audio":
++            case "audios":
++                return queryMediaStorePath(resolver, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
++            case "downloads":
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++                    String path = queryMediaStorePath(resolver, MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
++                    if (path != null) return path;
++                }
++                return queryMediaStorePath(resolver, MediaStore.Files.getContentUri("external"), id);
++            default:
++                return queryMediaStorePath(resolver, MediaStore.Files.getContentUri("external"), id);
++        }
++    }
++
++    private static String queryMediaStorePath(ContentResolver resolver, Uri collection, String id) {
++        String path = queryDataColumn(resolver,
++            collection,
++            MediaStore.MediaColumns._ID + "=?",
++            new String[]{id});
++        if (path != null) return path;
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
++            try (Cursor cursor = resolver.query(
++                collection,
++                new String[]{"display_name", "relative_path"},
++                MediaStore.MediaColumns._ID + "=?",
++                new String[]{id},
++                null)) {
++                if (cursor != null && cursor.moveToFirst()) {
++                    int nameIndex = cursor.getColumnIndex("display_name");
++                    int relativeIndex = cursor.getColumnIndex("relative_path");
++                    if (nameIndex >= 0 && relativeIndex >= 0) {
++                        String name = cursor.getString(nameIndex);
++                        String relative = cursor.getString(relativeIndex);
++                        if (name != null) {
++                            StringBuilder builder = new StringBuilder(Environment.getExternalStorageDirectory().getAbsolutePath());
++                            if (relative != null) {
++                                if (!relative.startsWith("/")) builder.append('/');
++                                builder.append(relative);
++                            }
++                            if (builder.charAt(builder.length() - 1) != '/') builder.append('/');
++                            builder.append(name);
++                            path = existingFile(builder.toString());
++                            if (path != null) return path;
++                        }
++                    }
++                }
++            } catch (Exception ignored) {
++                // Fall through to no path.
++            }
++        }
++        return null;
++    }
++
++    private static String queryDataColumn(ContentResolver resolver, Uri uri, String selection, String[] args) {
++        try (Cursor cursor = resolver.query(
++            uri,
++            new String[]{MediaStore.MediaColumns.DATA},
++            selection,
++            args,
++            null)) {
++            if (cursor != null && cursor.moveToFirst()) {
++                int index = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
++                if (index >= 0) {
++                    return existingFile(cursor.getString(index));
++                }
++            }
++        } catch (Exception ignored) {
++            // Column or provider unsupported.
++        }
++        return null;
++    }
++
++    private static boolean isNumeric(String value) {
++        if (value == null || value.isEmpty()) return false;
++        for (int i = 0; i < value.length(); i++) {
++            char c = value.charAt(i);
++            if (c < '0' || c > '9') return false;
++        }
++        return true;
++    }
++
++    private static String existingFile(String path) {
++        if (path == null || path.isEmpty()) return null;
++        try {
++            File file = new File(path);
++            if (file.isFile() && file.canRead()) return file.getAbsolutePath();
++        } catch (Exception ignored) {
++            // Invalid path.
++        }
++        return null;
++    }
++}
+diff --git a/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java b/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java
+index 11a22bb0..872ceece 100644
+--- a/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java
++++ b/terminal-view/src/main/java/com/termux/view/ImagePasteBridge.java
+@@ -1,20 +1,26 @@
+ package com.termux.view;
+ 
++import android.content.ContentResolver;
+ import android.content.Context;
++import android.database.Cursor;
+ import android.net.Uri;
+ import android.os.Handler;
+ import android.os.Looper;
++import android.provider.OpenableColumns;
+ 
+ import java.io.File;
+ import java.io.FileOutputStream;
+ import java.io.InputStream;
++import java.util.ArrayList;
++import java.util.List;
+ import java.util.concurrent.ExecutorService;
+ import java.util.concurrent.Executors;
+ import java.util.concurrent.RejectedExecutionException;
+ import java.util.concurrent.atomic.AtomicInteger;
+ 
+ /**
+- * Copies IME-committed images into app-private temporary files on a worker thread.
++ * Stages clipboard images and picked files into temporary files on a worker thread, or
++ * resolves real paths for files OpenCode should reference without copying.
+  *
+  * <p>OpenCode runs as the same Android UID and reads the resulting path when Termux pastes it
+  * in bracketed-paste mode. No image bytes or Base64 are ever sent through the prompt.</p>
+@@ -27,6 +33,14 @@ final class ImagePasteBridge {
+ 
+         /** Main thread. The temporary file, if any, has already been deleted. */
+         void onImageFailed(Object token, String reason);
++
++        /**
++         * Main thread. {@code compatiblePaths} are temporary copies ready for OpenCode's local
++         * attachment paste; {@code incompatiblePaths} are real filesystem paths to insert as text;
++         * {@code errors} are display names of selected files that could not be attached.
++         */
++        void onPickedFilesReady(Object token, List<String> compatiblePaths,
++                                List<String> incompatiblePaths, List<String> errors);
+     }
+ 
+     private static final String DIRECTORY_NAME = "opencode-paste";
+@@ -63,6 +77,16 @@ final class ImagePasteBridge {
+         }
+     }
+ 
++    void enqueuePickedFiles(final List<Uri> uris, final Object token, final boolean richMediaEnabled) {
++        if (mShutdown || uris == null || uris.isEmpty()) return;
++        final List<Uri> copy = new ArrayList<>(uris);
++        try {
++            mExecutor.execute(() -> preparePickedFiles(copy, token, richMediaEnabled));
++        } catch (RejectedExecutionException ignored) {
++            // The view is shutting down; nothing to attach.
++        }
++    }
++
+     void shutdown() {
+         mShutdown = true;
+         mExecutor.shutdownNow();
+@@ -195,6 +219,196 @@ final class ImagePasteBridge {
+         }
+     }
+ 
++    private static final class CopyResult {
++        final String path;
++        final boolean oversized;
++        final boolean failed;
++
++        private CopyResult(String path, boolean oversized, boolean failed) {
++            this.path = path;
++            this.oversized = oversized;
++            this.failed = failed;
++        }
++
++        static CopyResult success(String path) {
++            return new CopyResult(path, false, false);
++        }
++
++        static CopyResult oversized() {
++            return new CopyResult(null, true, false);
++        }
++
++        static CopyResult failure() {
++            return new CopyResult(null, false, true);
++        }
++
++        static CopyResult aborted() {
++            return new CopyResult(null, false, true);
++        }
++    }
++
++    private void preparePickedFiles(List<Uri> uris, Object token, boolean richMediaEnabled) {
++        List<String> compatiblePaths = new ArrayList<>();
++        List<String> incompatiblePaths = new ArrayList<>();
++        List<String> errors = new ArrayList<>();
++        for (Uri uri : uris) {
++            if (mShutdown) break;
++            try {
++                preparePickedFile(uri, richMediaEnabled, compatiblePaths, incompatiblePaths, errors);
++            } catch (Exception e) {
++                errors.add(describeUri(uri));
++            }
++        }
++        if (mShutdown) {
++            for (String path : compatiblePaths) new File(path).delete();
++            return;
++        }
++        final List<String> compatible = compatiblePaths;
++        final List<String> incompatible = incompatiblePaths;
++        final List<String> failed = errors;
++        mMainHandler.post(() -> {
++            if (mShutdown) {
++                for (String path : compatible) new File(path).delete();
++                return;
++            }
++            mListener.onPickedFilesReady(token, compatible, incompatible, failed);
++        });
++    }
++
++    private void preparePickedFile(Uri uri, boolean richMediaEnabled, List<String> compatiblePaths,
++                                   List<String> incompatiblePaths, List<String> errors) {
++        if (uri == null) {
++            errors.add("archivo");
++            return;
++        }
++        String displayName = queryDisplayName(uri);
++        long declaredSize = querySize(uri);
++        String mimeType = null;
++        try {
++            mimeType = mContext.getContentResolver().getType(uri);
++        } catch (Exception ignored) {
++            // Fall back to the file name extension.
++        }
++        String extension = ImeImageAttachment.compatibleExtensionForFile(displayName, mimeType, richMediaEnabled);
++        boolean withinSize = declaredSize < 0 || declaredSize <= ImeImageAttachment.MAX_IMAGE_BYTES;
++        if (extension != null && withinSize) {
++            CopyResult result = copyPickedFileToTemp(uri, displayName, extension);
++            if (result.path != null) {
++                compatiblePaths.add(result.path);
++                return;
++            }
++            if (!result.oversized) {
++                errors.add(displayName + (result.failed ? " (error de copia)" : ""));
++                return;
++            }
++            // A file whose size was unknown exceeded the limit while copying: fall through to real path.
++        }
++        String realPath = AndroidFilePathResolver.resolveRealPath(mContext, uri);
++        if (realPath != null) {
++            incompatiblePaths.add(realPath);
++        } else {
++            errors.add(displayName + " (sin ruta real)");
++        }
++    }
++
++    private CopyResult copyPickedFileToTemp(Uri uri, String displayName, String extension) {
++        File tempFile = null;
++        File finalFile = null;
++        boolean success = false;
++        try {
++            if (mShutdown) return CopyResult.aborted();
++            File directory = ensureDirectory();
++            pruneOldFiles(directory);
++            String fileName = ImeImageAttachment.sanitizeTemporaryFileName(displayName, extension);
++            tempFile = File.createTempFile("picked-", ".part", directory);
++            long total = 0;
++            try (InputStream in = mContext.getContentResolver().openInputStream(uri)) {
++                if (in == null) return CopyResult.failure();
++                try (FileOutputStream out = new FileOutputStream(tempFile)) {
++                    byte[] buffer = new byte[32 * 1024];
++                    int read;
++                    while ((read = in.read(buffer)) != -1) {
++                        if (read == 0) continue;
++                        if (mShutdown) return CopyResult.aborted();
++                        total += read;
++                        if (total > ImeImageAttachment.MAX_IMAGE_BYTES) return CopyResult.oversized();
++                        out.write(buffer, 0, read);
++                    }
++                    out.flush();
++                }
++            }
++            if (total <= 0) return CopyResult.failure();
++            finalFile = uniqueFile(directory, fileName);
++            if (!tempFile.renameTo(finalFile)) {
++                finalFile = null;
++                return CopyResult.failure();
++            }
++            tempFile = null;
++            success = true;
++            return CopyResult.success(finalFile.getAbsolutePath());
++        } catch (Exception e) {
++            return CopyResult.failure();
++        } finally {
++            if (tempFile != null) tempFile.delete();
++            if (!success && finalFile != null) finalFile.delete();
++        }
++    }
++
++    private static File uniqueFile(File directory, String fileName) {
++        File candidate = new File(directory, fileName);
++        if (!candidate.exists()) return candidate;
++        int dot = fileName.lastIndexOf('.');
++        String base = dot > 0 ? fileName.substring(0, dot) : fileName;
++        String extension = dot > 0 ? fileName.substring(dot) : "";
++        int counter = 2;
++        do {
++            candidate = new File(directory, base + "-" + counter + extension);
++            counter++;
++        } while (candidate.exists());
++        return candidate;
++    }
++
++    private String queryDisplayName(Uri uri) {
++        String name = null;
++        try (Cursor cursor = mContext.getContentResolver().query(
++            uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
++            if (cursor != null && cursor.moveToFirst()) {
++                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
++                if (index >= 0) name = cursor.getString(index);
++            }
++        } catch (Exception ignored) {
++            // Fall back to URI segment.
++        }
++        if (name == null || name.trim().isEmpty()) {
++            String segment = uri.getLastPathSegment();
++            if (segment != null && !segment.trim().isEmpty()) name = segment;
++        }
++        if (name == null || name.trim().isEmpty()) name = "archivo";
++        return name;
++    }
++
++    private long querySize(Uri uri) {
++        try (Cursor cursor = mContext.getContentResolver().query(
++            uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
++            if (cursor != null && cursor.moveToFirst()) {
++                int index = cursor.getColumnIndex(OpenableColumns.SIZE);
++                if (index >= 0 && !cursor.isNull(index)) {
++                    long size = cursor.getLong(index);
++                    if (size >= 0) return size;
++                }
++            }
++        } catch (Exception ignored) {
++            // Unknown size; caller bounds the copy when needed.
++        }
++        return -1;
++    }
++
++    private static String describeUri(Uri uri) {
++        if (uri == null) return "archivo";
++        String segment = uri.getLastPathSegment();
++        return segment != null && !segment.isEmpty() ? segment : String.valueOf(uri);
++    }
++
+     private void notifyFailure(Object token, String reason) {
+         if (mShutdown) return;
+         mMainHandler.post(() -> {
+diff --git a/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java b/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java
+index cf2fca9b..94a0a6e7 100644
+--- a/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java
++++ b/terminal-view/src/main/java/com/termux/view/ImeImageAttachment.java
+@@ -1,5 +1,6 @@
+ package com.termux.view;
+ 
++import java.util.List;
+ import java.util.Locale;
+ 
+ /**
+@@ -14,7 +15,10 @@ public final class ImeImageAttachment {
+ 
+     private ImeImageAttachment() {}
+ 
+-    /** OpenCode's MAX_LOCAL_ATTACHMENT_BYTES for one pasted attachment group. */
++    /**
++     * OpenCode's MAX_LOCAL_ATTACHMENT_BYTES for one pasted attachment group.
++     * Used for staged picker files as well as clipboard images.
++     */
+     public static final long MAX_IMAGE_BYTES = 20L * 1024L * 1024L;
+ 
+     /** OpenCode's MAX_PASTED_FILEPATHS for one paste event. */
+@@ -71,6 +75,141 @@ public final class ImeImageAttachment {
+         }
+     }
+ 
++    /**
++     * Extension OpenCode resolves from a pasted local path for any supported attachment type.
++     * Video is only attached by OpenCode when its rich_media flag is enabled; otherwise the
++     * path is pasted as text.
++     */
++    public static String attachmentExtensionForMimeType(String mimeType, boolean richMedia) {
++        String imageExtension = extensionForMimeType(mimeType);
++        if (imageExtension != null) return imageExtension;
++        String mime = normalizeMimeType(mimeType);
++        if (mime == null) return null;
++        switch (mime) {
++            case "application/pdf":
++                return ".pdf";
++            case "image/svg+xml":
++                return ".svg";
++            case "video/mp4":
++                return ".mp4";
++            case "video/quicktime":
++                return ".mov";
++            case "video/x-m4v":
++            case "video/m4v":
++                return richMedia ? ".m4v" : null;
++            default:
++                return null;
++        }
++    }
++
++    /** Lowercase extension including the dot from a file name/path, or empty when none. */
++    public static String extensionFromFileName(String fileName) {
++        if (fileName == null) return "";
++        int separator = Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\'));
++        String base = separator >= 0 ? fileName.substring(separator + 1) : fileName;
++        int dot = base.lastIndexOf('.');
++        if (dot <= 0 || dot == base.length() - 1) return "";
++        String extension = base.substring(dot);
++        if (extension.length() > 16) return "";
++        return extension.toLowerCase(Locale.ROOT);
++    }
++
++    public static String normalizeExtension(String extension) {
++        if (extension == null) return "";
++        String value = extension.trim().toLowerCase(Locale.ROOT);
++        while (value.startsWith(".")) value = value.substring(1);
++        return value;
++    }
++
++    /** Whether OpenCode's local-path paste resolves this extension to an attachment. */
++    public static boolean isCompatibleExtension(String extension, boolean richMedia) {
++        String ext = normalizeExtension(extension);
++        switch (ext) {
++            case "png":
++            case "jpg":
++            case "jpeg":
++            case "gif":
++            case "webp":
++            case "avif":
++            case "pdf":
++            case "svg":
++                return true;
++            case "mp4":
++            case "mov":
++            case "m4v":
++                return richMedia;
++            default:
++                return false;
++        }
++    }
++
++    /** Effective attachment extension for a picked file, or null when its path should be text. */
++    public static String compatibleExtensionForFile(String fileName, String mimeType, boolean richMedia) {
++        String fromName = extensionFromFileName(fileName);
++        if (isCompatibleExtension(fromName, richMedia)) return fromName;
++        String fromMime = attachmentExtensionForMimeType(mimeType, richMedia);
++        if (fromMime != null && isCompatibleExtension(fromMime, richMedia)) return fromMime;
++        return null;
++    }
++
++    /**
++     * Creates a safe basename for a staged file. OpenCode separates pasted file paths by
++     * whitespace, so temporary file names must not contain spaces, quotes or path separators.
++     */
++    public static String sanitizeTemporaryFileName(String displayName, String extension) {
++        String ext = extension == null ? "" : extension.trim().toLowerCase(Locale.ROOT);
++        if (!ext.isEmpty() && !ext.startsWith(".")) ext = "." + ext;
++        String base = displayName == null ? "" : displayName;
++        int separator = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
++        if (separator >= 0) base = base.substring(separator + 1);
++        int dot = base.lastIndexOf('.');
++        if (dot > 0) base = base.substring(0, dot);
++        StringBuilder sanitized = new StringBuilder(base.length());
++        for (int i = 0; i < base.length(); i++) {
++            char c = base.charAt(i);
++            boolean unsafe = Character.isWhitespace(c) || c < 0x20 || c == 0x7F
++                || c == '"' || c == '\'' || c == '/' || c == '\\' || c == ':'
++                || c == '*' || c == '?' || c == '<' || c == '>' || c == '|';
++            sanitized.append(unsafe ? '_' : c);
++        }
++        String result = sanitized.toString();
++        if (result.isEmpty()) result = "file";
++        if (result.charAt(0) == '.') result = "f" + result;
++        if (result.length() > 80) result = result.substring(0, 80);
++        return result + ext;
++    }
++
++    /**
++     * Mirror text OpenCode inserts for a batch of pasted local paths: numbered chips for
++     * images, PDFs and videos, plus {@code [SVG: file]} labels for SVG text attachments.
++     */
++    public static String mirrorAttachmentTextForPaths(String currentText, List<String> paths) {
++        if (paths == null || paths.isEmpty()) return "";
++        int nextImage = highestKindLabel(currentText, "Image") + 1;
++        int nextPdf = highestKindLabel(currentText, "PDF") + 1;
++        int nextVideo = highestKindLabel(currentText, "Video") + 1;
++        StringBuilder out = new StringBuilder();
++        for (String path : paths) {
++            String extension = extensionFromFileName(path);
++            if (".pdf".equals(extension)) {
++                out.append("[PDF ").append(nextPdf++).append("] ");
++            } else if (".svg".equals(extension)) {
++                out.append("[SVG: ").append(fileBaseName(path)).append("] ");
++            } else if (".mp4".equals(extension) || ".mov".equals(extension) || ".m4v".equals(extension)) {
++                out.append("[Video ").append(nextVideo++).append("] ");
++            } else {
++                out.append("[Image ").append(nextImage++).append("] ");
++            }
++        }
++        return out.toString();
++    }
++
++    public static String fileBaseName(String path) {
++        if (path == null) return "";
++        int separator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
++        return separator >= 0 ? path.substring(separator + 1) : path;
++    }
++
+     /**
+      * Pick the file extension from the image's magic bytes, falling back to its declared MIME.
+      * OpenCode resolves pasted local attachments by extension, so the staged file must carry a
+@@ -144,8 +283,13 @@ public final class ImeImageAttachment {
+ 
+     /** Highest N found in an existing {@code [Image N]} token, or 0 when none exist. */
+     public static int highestImageLabel(String text) {
+-        if (text == null || text.isEmpty()) return 0;
+-        final String prefix = "[Image ";
++        return highestKindLabel(text, "Image");
++    }
++
++    /** Highest N found in an existing {@code [<kind> N]} token, or 0 when none exist. */
++    public static int highestKindLabel(String text, String kind) {
++        if (text == null || text.isEmpty() || kind == null || kind.isEmpty()) return 0;
++        final String prefix = "[" + kind + " ";
+         int highest = 0;
+         int from = 0;
+         while (from < text.length()) {
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+index 925ae59e..97f979bb 100644
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -48,6 +48,7 @@ import com.termux.view.textselection.TextSelectionCursorController;
+ import android.text.Selection;
+ import android.view.inputmethod.InputMethodManager;
+ import android.view.inputmethod.TextAttribute;
++import android.widget.Toast;
+ import org.json.JSONObject;
+ import org.json.JSONTokener;
+ import java.io.ByteArrayOutputStream;
+@@ -83,13 +84,25 @@ public final class TerminalView extends View {
+     private boolean mUseTextInputType = false;
+     private TerminalInputConnection mTextInputConnection;
+     private ImagePasteBridge mImagePasteBridge;
+-    private final List<String> mPendingImagePaths = new ArrayList<>();
+-    private long mPendingImageBytes = 0;
+-    private long mNextImageFlushAtMs = 0;
+-    private final Runnable mImageFlushRunnable = new Runnable() {
++    private final List<String> mPendingAttachmentPaths = new ArrayList<>();
++    private long mPendingAttachmentBytes = 0;
++    private long mNextAttachmentFlushAtMs = 0;
++    private long mLastAttachmentInjectionAtMs = 0;
++    private boolean mAttachmentFlushPosted = false;
++    private final Runnable mAttachmentFlushRunnable = new Runnable() {
+         @Override
+         public void run() {
+-            flushPendingImagePastes();
++            mAttachmentFlushPosted = false;
++            flushPendingAttachments();
++        }
++    };
++    private final List<String> mPendingPlainPaths = new ArrayList<>();
++    private boolean mPlainPathFlushPosted = false;
++    private final Runnable mPlainPathFlushRunnable = new Runnable() {
++        @Override
++        public void run() {
++            mPlainPathFlushPosted = false;
++            flushNextPlainPath();
+         }
+     };
+     // Prompt text mirrored to the last IME connection, kept across InputConnection re-creation
+@@ -135,7 +148,7 @@ public final class TerminalView extends View {
+ 
+     public void setUseTextInputType(boolean useTextInputType) {
+         if (useTextInputType != mUseTextInputType) {
+-            clearPendingImagePastes();
++            clearPendingAttachmentPastes();
+             resetImeMirrorState();
+         }
+         mUseTextInputType = useTextInputType;
+@@ -153,10 +166,8 @@ public final class TerminalView extends View {
+             mImagePasteBridge = new ImagePasteBridge(getContext(), new ImagePasteBridge.Listener() {
+                 @Override
+                 public void onImageStaged(Object token, String path, long byteCount) {
+-                    if (token != null && token == mTermSession && mUseTextInputType && mEmulator != null
+-                            && mTermSession.isRunning() && mTextInputConnection != null
+-                            && mTextInputConnection.isPromptReadyForAttachment()) {
+-                        queueStagedImage(path, byteCount);
++                    if (canQueueAttachmentForToken(token)) {
++                        queueStagedAttachment(path, byteCount);
+                     } else {
+                         new File(path).delete();
+                     }
+@@ -166,56 +177,176 @@ public final class TerminalView extends View {
+                 public void onImageFailed(Object token, String reason) {
+                     logImagePasteFailure(token, reason);
+                 }
++
++                @Override
++                public void onPickedFilesReady(Object token, List<String> compatiblePaths,
++                                               List<String> incompatiblePaths, List<String> errors) {
++                    onPickedFilesPrepared(token, compatiblePaths, incompatiblePaths, errors);
++                }
+             });
+         }
+         return mImagePasteBridge;
+     }
+ 
+-    private void queueStagedImage(String path, long byteCount) {
++    private boolean canQueueAttachmentForToken(Object token) {
++        return token != null && token == mTermSession && mUseTextInputType && mEmulator != null
++            && mTermSession.isRunning() && mTextInputConnection != null
++            && mTextInputConnection.isPromptReadyForAttachment();
++    }
++
++    private void onPickedFilesPrepared(Object token, List<String> compatiblePaths,
++                                       List<String> incompatiblePaths, List<String> errors) {
++        if (!canQueueAttachmentForToken(token)) {
++            if (compatiblePaths != null) {
++                for (String path : compatiblePaths) {
++                    if (path != null) new File(path).delete();
++                }
++            }
++            return;
++        }
++        if (errors != null && !errors.isEmpty()) {
++            String message = "No se pudo adjuntar: " + TextUtils.join(", ", errors);
++            Toast.makeText(getContext(), message, Toast.LENGTH_LONG).show();
++        }
++        if (compatiblePaths != null) {
++            for (String path : compatiblePaths) {
++                if (path == null) continue;
++                queueStagedAttachment(path, new File(path).length());
++            }
++        }
++        if (incompatiblePaths != null && !incompatiblePaths.isEmpty()) {
++            mPendingPlainPaths.addAll(incompatiblePaths);
++            schedulePlainPathFlushIfReady(0L);
++        }
++    }
++
++    private void queueStagedAttachment(String path, long byteCount) {
+         if (path == null) return;
+-        if (!mPendingImagePaths.isEmpty()
+-                && (mPendingImagePaths.size() >= ImeImageAttachment.MAX_BATCH_FILES
+-                    || mPendingImageBytes + byteCount > ImeImageAttachment.MAX_IMAGE_BYTES)) {
+-            flushPendingImagePastes();
++        if (!mPendingAttachmentPaths.isEmpty()
++                && (mPendingAttachmentPaths.size() >= ImeImageAttachment.MAX_BATCH_FILES
++                    || mPendingAttachmentBytes + byteCount > ImeImageAttachment.MAX_IMAGE_BYTES)) {
++            flushPendingAttachments();
+             // Let OpenCode consume the previous paste before another batch arrives.
+-            mNextImageFlushAtMs = SystemClock.uptimeMillis() + 500L;
++            mNextAttachmentFlushAtMs = SystemClock.uptimeMillis() + 500L;
+         }
+-        mPendingImagePaths.add(path);
+-        mPendingImageBytes += byteCount;
++        mPendingAttachmentPaths.add(path);
++        mPendingAttachmentBytes += byteCount;
+         long delay = 50L;
+         long now = SystemClock.uptimeMillis();
+-        if (mNextImageFlushAtMs > now) delay = Math.max(delay, mNextImageFlushAtMs - now);
+-        removeCallbacks(mImageFlushRunnable);
+-        postDelayed(mImageFlushRunnable, delay);
++        if (mNextAttachmentFlushAtMs > now) delay = Math.max(delay, mNextAttachmentFlushAtMs - now);
++        removeCallbacks(mAttachmentFlushRunnable);
++        mAttachmentFlushPosted = true;
++        postDelayed(mAttachmentFlushRunnable, delay);
+     }
+ 
+-    private void clearPendingImagePastes() {
+-        removeCallbacks(mImageFlushRunnable);
+-        for (String path : mPendingImagePaths) {
++    private boolean isAttachmentStateReady() {
++        return mUseTextInputType && mEmulator != null && mTermSession != null && mTermSession.isRunning()
++            && mTextInputConnection != null && mTextInputConnection.isPromptReadyForAttachment();
++    }
++
++    private void clearPendingAttachmentPastes() {
++        removeCallbacks(mAttachmentFlushRunnable);
++        removeCallbacks(mPlainPathFlushRunnable);
++        mAttachmentFlushPosted = false;
++        mPlainPathFlushPosted = false;
++        for (String path : mPendingAttachmentPaths) {
+             if (path != null) new File(path).delete();
+         }
+-        mPendingImagePaths.clear();
+-        mPendingImageBytes = 0;
+-        mNextImageFlushAtMs = 0;
++        mPendingAttachmentPaths.clear();
++        mPendingAttachmentBytes = 0;
++        mNextAttachmentFlushAtMs = 0;
++        mLastAttachmentInjectionAtMs = 0;
++        mPendingPlainPaths.clear();
+     }
+ 
+-    private void flushPendingImagePastes() {
+-        removeCallbacks(mImageFlushRunnable);
+-        if (mPendingImagePaths.isEmpty()) return;
+-        if (!mUseTextInputType || mEmulator == null || mTermSession == null || !mTermSession.isRunning()
+-                || mTextInputConnection == null || !mTextInputConnection.isPromptReadyForAttachment()) {
+-            clearPendingImagePastes();
++    private void flushPendingAttachments() {
++        removeCallbacks(mAttachmentFlushRunnable);
++        mAttachmentFlushPosted = false;
++        if (mPendingAttachmentPaths.isEmpty()) return;
++        if (!isAttachmentStateReady()) {
++            clearPendingAttachmentPastes();
+             return;
+         }
+-        List<String> paths = new ArrayList<>(mPendingImagePaths);
+-        mPendingImagePaths.clear();
+-        mPendingImageBytes = 0;
+-        mNextImageFlushAtMs = 0;
+-        if (!mTextInputConnection.injectImageAttachmentPaths(paths)) {
++        List<String> paths = new ArrayList<>(mPendingAttachmentPaths);
++        mPendingAttachmentPaths.clear();
++        mPendingAttachmentBytes = 0;
++        mNextAttachmentFlushAtMs = 0;
++        if (!mTextInputConnection.injectCompatibleAttachmentPaths(paths)) {
+             for (String path : paths) new File(path).delete();
++        } else {
++            mLastAttachmentInjectionAtMs = SystemClock.uptimeMillis();
++        }
++        schedulePlainPathFlushIfReady(0L);
++    }
++
++    private void schedulePlainPathFlushIfReady(long minDelayMs) {
++        if (mPendingPlainPaths.isEmpty()) return;
++        if (!isAttachmentStateReady()) {
++            clearPendingAttachmentPastes();
++            return;
++        }
++        if (!mPendingAttachmentPaths.isEmpty() || mAttachmentFlushPosted) return;
++        long now = SystemClock.uptimeMillis();
++        long target = now + Math.max(0L, minDelayMs);
++        if (mLastAttachmentInjectionAtMs > 0) {
++            long afterCompatible = mLastAttachmentInjectionAtMs + 500L;
++            if (target < afterCompatible) target = afterCompatible;
++        }
++        removeCallbacks(mPlainPathFlushRunnable);
++        mPlainPathFlushPosted = true;
++        postDelayed(mPlainPathFlushRunnable, Math.max(0L, target - now));
++    }
++
++    private void flushNextPlainPath() {
++        removeCallbacks(mPlainPathFlushRunnable);
++        mPlainPathFlushPosted = false;
++        if (mPendingPlainPaths.isEmpty()) return;
++        if (!isAttachmentStateReady()) {
++            clearPendingAttachmentPastes();
++            return;
++        }
++        if (!mPendingAttachmentPaths.isEmpty() || mAttachmentFlushPosted) return;
++        long now = SystemClock.uptimeMillis();
++        if (mLastAttachmentInjectionAtMs > 0 && now < mLastAttachmentInjectionAtMs + 500L) {
++            schedulePlainPathFlushIfReady(0L);
++            return;
++        }
++        String path = mPendingPlainPaths.remove(0);
++        if (path == null || path.isEmpty()) {
++            schedulePlainPathFlushIfReady(0L);
++            return;
++        }
++        if (!mTextInputConnection.injectPlainPath(path)) {
++            mPendingPlainPaths.clear();
++            return;
++        }
++        if (!mPendingPlainPaths.isEmpty()) schedulePlainPathFlushIfReady(250L);
++    }
++
++    private boolean isOpenCodeRichMediaEnabled() {
++        String path = getContext().getApplicationInfo().dataDir
++            + "/files/home/.config/opencode/cli.json";
++        try (FileInputStream in = new FileInputStream(path)) {
++            byte[] buf = new byte[65536];
++            int read;
++            int len = 0;
++            while (len < buf.length && (read = in.read(buf, len, buf.length - len)) > 0) len += read;
++            JSONObject json = new JSONObject(new String(buf, 0, len, StandardCharsets.UTF_8));
++            JSONObject experimental = json.optJSONObject("experimental");
++            return experimental != null && experimental.optBoolean("rich_media", false);
++        } catch (Exception ignored) {
++            // Missing/unreadable config: treat videos as non-compatible path attachments.
++            return false;
+         }
+     }
+ 
++    /** Called by the activity with URIs returned by the native Android document picker. */
++    public boolean attachFilesFromPicker(List<Uri> uris) {
++        if (uris == null || uris.isEmpty() || !isAttachmentStateReady()) return false;
++        ensureImagePasteBridge().enqueuePickedFiles(uris, mTermSession, isOpenCodeRichMediaEnabled());
++        return true;
++    }
++
+     boolean canAcceptImeImage(Object token, String mimeType) {
+         return token != null && token == mTextInputConnection && mUseTextInputType && mEmulator != null
+             && mTermSession != null && mTermSession.isRunning()
+@@ -516,7 +647,7 @@ public final class TerminalView extends View {
+         mTermSession = session;
+         mEmulator = null;
+         mCombiningAccent = 0;
+-        clearPendingImagePastes();
++        clearPendingAttachmentPastes();
+         if (mUseTextInputType) {
+             resetImeMirrorState();
+         }
+@@ -2150,7 +2281,7 @@ public final class TerminalView extends View {
+                 return !"hidden".equals(buildPromptSignature(rows));
+             }
+ 
+-            private boolean injectImageAttachmentPaths(List<String> paths) {
++            private boolean injectCompatibleAttachmentPaths(List<String> paths) {
+                 if (paths == null || paths.isEmpty() || paths.size() > ImeImageAttachment.MAX_BATCH_FILES) {
+                     return false;
+                 }
+@@ -2178,7 +2309,7 @@ public final class TerminalView extends View {
+                 start = Math.max(0, Math.min(start, beforePaste.length()));
+                 // One bracketed paste for the whole batch: OpenCode attaches every path in order.
+                 mEmulator.paste(TextUtils.join(" ", paths));
+-                String mirrorText = ImeImageAttachment.mirrorAttachmentText(beforePaste, paths.size());
++                String mirrorText = ImeImageAttachment.mirrorAttachmentTextForPaths(beforePaste, paths);
+                 removeComposingSpans(content);
+                 content.insert(start, mirrorText);
+                 removeComposingSpans(content);
+@@ -2193,7 +2324,55 @@ public final class TerminalView extends View {
+                 mLocalEditGraceLength = Math.max(mLocalEditGraceLength, current.length());
+                 resetHistoryState();
+                 notifyImeSelection();
+-                // Reload Gboard with OpenCode's [Image N] chips and the caret after them.
++                // Reload Gboard with OpenCode's attachment chips and the caret after them.
++                TerminalView.this.requestImeRestart();
++                scheduleMirrorCheck();
++                return true;
++            }
++
++            private boolean injectPlainPath(String path) {
++                if (path == null || path.isEmpty()) return false;
++                if (!isCurrentConnection() || !mUseTextInputType || mEmulator == null) return false;
++                if (!isPromptReadyForAttachment()) return false;
++                Editable content = getEditable();
++                if (content == null) return false;
++                markLocalImeAction();
++                int start = Selection.getSelectionStart(content);
++                int end = Selection.getSelectionEnd(content);
++                if (start < 0) start = content.length();
++                if (end < 0) end = start;
++                if (end < start) {
++                    int tmp = start;
++                    start = end;
++                    end = tmp;
++                }
++                removeComposingSpans(content);
++                if (start != end) {
++                    content.delete(start, end);
++                    Selection.setSelection(content, start);
++                    syncEditorToTerminal();
++                }
++                String beforePaste = content.toString();
++                start = Math.max(0, Math.min(start, beforePaste.length()));
++                boolean needsLeadingNewline = start > 0 && beforePaste.charAt(start - 1) != '\n';
++                String inserted = (needsLeadingNewline ? "\n" : "") + path + "\n";
++                // A single path per bracketed paste keeps each incompatible/oversized path visible
++                // as a normal prompt line instead of being compacted into one [Pasted ~N lines] token.
++                mEmulator.paste(inserted);
++                removeComposingSpans(content);
++                content.insert(start, inserted);
++                removeComposingSpans(content);
++                int newPos = start + inserted.length();
++                Selection.setSelection(content, newPos);
++                String current = content.toString();
++                reconcilePastedTokenPayloads(beforePaste, current);
++                mSyncedText = current;
++                mCursorPos = newPos;
++                mPersistedText = current;
++                mPersistedCursor = newPos;
++                mLocalEditGraceLength = Math.max(mLocalEditGraceLength, current.length());
++                resetHistoryState();
++                notifyImeSelection();
+                 TerminalView.this.requestImeRestart();
+                 scheduleMirrorCheck();
+                 return true;
+@@ -2712,7 +2891,7 @@ public final class TerminalView extends View {
+ 
+         void resetEditorState(boolean restartIme) {
+             markLocalImeAction();
+-            TerminalView.this.clearPendingImagePastes();
++            TerminalView.this.clearPendingAttachmentPastes();
+             TerminalView.this.removeCallbacks(mMirrorCheckRunnable);
+             mMirrorCheckPosted = false;
+             TerminalView.this.removeCallbacks(mCaretVerifyRunnable);
+@@ -3865,7 +4044,7 @@ public final class TerminalView extends View {
+ 
+         removeCallbacks(mImeRestartRunnable);
+         mImeRestartPosted = false;
+-        clearPendingImagePastes();
++        clearPendingAttachmentPastes();
+         if (mImagePasteBridge != null) {
+             mImagePasteBridge.shutdown();
+             mImagePasteBridge = null;
+diff --git a/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java b/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java
+index 6e52bc1d..2327db30 100644
+--- a/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java
++++ b/terminal-view/src/test/java/com/termux/view/ImeImageAttachmentTest.java
+@@ -69,6 +69,47 @@ public class ImeImageAttachmentTest {
+         Assert.assertEquals(7, ImeImageAttachment.highestImageLabel("text[Image 7]more"));
+     }
+ 
++    @Test
++    public void classifiesPickerFilesByOpenCodeLocalPasteRules() {
++        Assert.assertTrue(ImeImageAttachment.isCompatibleExtension(".png", false));
++        Assert.assertTrue(ImeImageAttachment.isCompatibleExtension("pdf", false));
++        Assert.assertTrue(ImeImageAttachment.isCompatibleExtension(".svg", false));
++        Assert.assertFalse(ImeImageAttachment.isCompatibleExtension(".mp4", false));
++        Assert.assertTrue(ImeImageAttachment.isCompatibleExtension(".mp4", true));
++        Assert.assertTrue(ImeImageAttachment.isCompatibleExtension(".mov", true));
++        Assert.assertTrue(ImeImageAttachment.isCompatibleExtension(".m4v", true));
++        Assert.assertFalse(ImeImageAttachment.isCompatibleExtension(".heic", true));
++        Assert.assertFalse(ImeImageAttachment.isCompatibleExtension(".docx", true));
++
++        Assert.assertEquals(".png", ImeImageAttachment.compatibleExtensionForFile("foto.PNG", null, false));
++        Assert.assertEquals(".pdf", ImeImageAttachment.compatibleExtensionForFile("sin_extension", "application/pdf", false));
++        Assert.assertEquals(".svg", ImeImageAttachment.compatibleExtensionForFile("icono", "image/svg+xml", true));
++        Assert.assertEquals(".mp4", ImeImageAttachment.compatibleExtensionForFile("clip", "video/mp4", true));
++        Assert.assertNull(ImeImageAttachment.compatibleExtensionForFile("clip.mp4", "video/mp4", false));
++        Assert.assertNull(ImeImageAttachment.compatibleExtensionForFile("nota.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", true));
++    }
++
++    @Test
++    public void sanitizesTemporaryPickerFileNames() {
++        Assert.assertEquals("my_photo_(1).png", ImeImageAttachment.sanitizeTemporaryFileName("my photo (1).PNG", ".png"));
++        Assert.assertEquals("evil_name.pdf", ImeImageAttachment.sanitizeTemporaryFileName("../../evil name.pdf", ".pdf"));
++        Assert.assertEquals("file.jpg", ImeImageAttachment.sanitizeTemporaryFileName("", ".jpg"));
++        Assert.assertEquals("f.hidden.svg", ImeImageAttachment.sanitizeTemporaryFileName(".hidden.svg", ".svg"));
++        String longName = ImeImageAttachment.sanitizeTemporaryFileName(
++            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png", ".png");
++        Assert.assertTrue(longName.length() <= 84);
++        Assert.assertTrue(longName.endsWith(".png"));
++    }
++
++    @Test
++    public void mirrorAttachmentTextForPathsNumbersEachKindIndependently() {
++        String current = "[Image 2] [PDF 1] [Video 3] ";
++        String mirror = ImeImageAttachment.mirrorAttachmentTextForPaths(
++            current,
++            java.util.Arrays.asList("/tmp/a.jpg", "/tmp/b.pdf", "/tmp/c.mp4", "/tmp/logo.svg", "/tmp/d.png"));
++        Assert.assertEquals("[Image 3] [PDF 2] [Video 4] [SVG: logo.svg] [Image 4] ", mirror);
++    }
++
+     @Test
+     public void acceptedMimeTypesAreAdvertisedAsACopy() {
+         String[] first = ImeImageAttachment.acceptedMimeTypes();

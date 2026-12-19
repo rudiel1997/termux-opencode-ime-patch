@@ -8,11 +8,11 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `c3a1f18f`:
+Resultado esperado en la referencia `9abc29c0`:
 
-- `:terminal-view`: **21 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 6), 0 fallos.
+- `:terminal-view`: **24 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 9), 0 fallos.
 - `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
-- Total local: **250 tests**, 0 fallos.
+- Total local: **253 tests**, 0 fallos.
 
 `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64 que descarga Gradle; esa tarea se valida en CI Linux. Para comprobar solo la compilación Java de la app en Termux puede usarse el `aapt2` de Termux:
 
@@ -32,7 +32,7 @@ El workflow `patches/0003-ci-official-kitty-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia históricos (`714e216f`; el commit `c3a1f18f` aún no tiene run de CI propio):
+Runs de referencia históricos (`714e216f`; los commits `c3a1f18f` y `9abc29c0` aún no tienen run de CI propio):
 
 - Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
 - Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
@@ -85,18 +85,19 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+ime-image-wip`) |
+| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+attach-files-wip`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi` y `findPastedTokens` en alguna `classes*.dex` |
 | Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
 | Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache` y `readImageBytes` en alguna `classes*.dex` |
 | Código adjuntos de imágenes | `ImeImageAttachment`, `ImagePasteBridge` y `Api25ImageContent` en alguna `classes*.dex` |
-| SHA-256 de referencia | `34924ea024791070203788b2e30ed17ed8b0104262052b554916ba802a2bdee5` |
+| Código selector de archivos | `AndroidFilePathResolver`, `enqueuePickedFiles` y `attachFilesFromPicker` en alguna `classes*.dex` |
+| SHA-256 de referencia | `4f9d3f01e4ccb9b1cf802e2645e9f9eb1e3dd548c274d7c33acc3c0cc2341a81` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-image-paste-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y la build previa `termux-ime-opencode-1002-official-kitty-arm64.apk` se conservan como respaldo, pero no son esta build.
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-official-kitty-arm64.apk`/`termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -105,7 +106,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -192,6 +193,18 @@ Mediciones de referencia de esta línea:
 6. Si Gboard permite seleccionar varias imágenes, prueba que se encolen/adjunten todas en orden (límites de OpenCode: 32 rutas / 20 MB por lote); si no aparece la opción, anota que Gboard no la ofrece en ese dispositivo/versión.
 7. Comprueba que un formato no soportado (p. ej. HEIC) o una imagen >20 MB no pega una ruta como texto ni altera el comportamiento previo.
 8. Validación inicial registrada: captura pegada desde Gboard → `[Image 1]` y archivo `/data/user/0/com.termux/cache/opencode-paste/pasted-1797713997839-2.jpg`; el usuario confirmó que la imagen se ve correctamente en OpenCode.
+
+### 6.5.2 Adjuntar archivos desde More (`9abc29c0`)
+
+1. Con OpenCode en primer plano, mantén presionado el terminal y pulsa `More…`: debe aparecer **«Adjuntar archivos…»**; en shell normal no debe aparecer.
+2. Pulsa la opción y comprueba que se abre el selector nativo de Android con selección múltiple.
+3. Selecciona un archivo compatible ≤20 MB (imagen, PDF, SVG o vídeo con `rich_media`): debe copiarse a `cache/opencode-paste/` con nombre saneado y aparecer el chip correspondiente (`[Image N]`, `[PDF N]`, `[Video N]` o `[SVG: nombre]`), con el cursor después del espacio.
+4. Si el modelo activo no soporta esa modalidad (p. ej. PDF con DeepSeek V4.1 Flash), OpenCode mostrará `Cannot read "…" (this model does not support pdf input)`; el archivo debe seguir existiendo y siendo legible en su ruta temporal. Cambia a un modelo con soporte PDF para validar el envío completo.
+5. Selecciona un archivo incompatible (p. ej. `.docx`, `.zip`) o >20 MB desde Internal storage/Downloads/DCIM/Termux home: no debe copiarse; debe insertarse su ruta real Android como texto visible, una por línea, después de los chips compatibles. Verifica que OpenCode puede leer esa ruta con sus herramientas.
+6. Selecciona una mezcla de compatibles e incompatibles: primero los chips, luego las rutas visibles separadas por saltos de línea.
+7. Selecciona un archivo desde un proveedor en nube sin ruta local accesible: debe mostrarse un toast de error y omitirse, sin bloquear los demás archivos.
+8. Cancela el selector sin elegir nada: el prompt no debe cambiar.
+9. Validación registrada: `User_guide.pdf` seleccionado → copia `/data/user/0/com.termux/cache/opencode-paste/User_guide.pdf` (2.634.853 bytes, PDF 1.4 de 10 páginas, SHA-256 `6db96e93…58c9f`) y chip `[PDF 1]`; el modelo DeepSeek mostró el error de modalidad PDF, pero el archivo fue accesible y su texto extraíble localmente con Python/pypdf.
 
 ### 6.6 Menús, picker y sesiones
 

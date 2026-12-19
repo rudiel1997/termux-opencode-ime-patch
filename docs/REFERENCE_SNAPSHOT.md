@@ -4,10 +4,11 @@
 
 - Repo de trabajo privado: `rudiel1997/termux-sixel-arm64` (público de documentación/parches: `rudiel1997/termux-opencode-ime-patch`).
 - Rama activa: `ime-opencode-official-kitty`.
-- Commit de referencia: `c3a1f18f8e9fa2a66936d4d2d4dcda7358ada27e` (`feat(ime): attach clipboard images via OpenCode local paste`).
+- Commit de referencia: `9abc29c0ba5f23971a1c36abc80737b042d28513` (`feat(ime): attach picked files from context menu`).
 - Tags de referencia:
-  - `good/ime-kitty-official-1002-c3a1f18` → `c3a1f18f` (esta línea, renderer oficial + PR `#5238` + IME/Gboard/dashboard + adjuntos de imágenes).
-  - `good/ime-kitty-official-1002-714e216` → `714e216f` (referencia base previa a adjuntos de imágenes, preservada).
+  - `good/ime-kitty-official-1002-9abc29c0` → `9abc29c0` (esta línea, renderer oficial + PR `#5238` + IME/Gboard/dashboard + adjuntos de imágenes + selector de archivos).
+  - `good/ime-kitty-official-1002-c3a1f18` → `c3a1f18f` (referencia previa con adjuntos de imágenes por portapapeles, preservada).
+  - `good/ime-kitty-official-1002-714e216` → `714e216f` (referencia base previa a adjuntos, preservada).
   - `good/ime-kitty-launcher-1002-2522c98` → `2522c986` (línea histórica preservada con renderer portado de Termux Launcher; no es dependencia de esta línea).
 - Base upstream: `termux/termux-app` `master` `e2b18af452cd4a67e349e85a2de74b226613717b` (Sixel, iTerm y decodificación TIFF `29e2f153`).
 - Base Kitty: PR oficial [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) de Kota Matsumoto (`@kotamat`), aún abierto; la rama del PR parte de `3df69d1` y su commit final es `27eea1b963dce732e62d4f89ae0a9b71b86a0168`, aplicado/adaptado sobre `e2b18af` en nuestra rama como `fed55ef6de33c18f4f6c8a18931c4277d77a0412` (`Added: Add terminal support for kitty graphics protocol images (APC _G)`).
@@ -21,33 +22,35 @@
   - `714e216f` decodificación base64 en bloque (`KittyImage.readImageBytes` + fast path en `TerminalEmulator.append`).
   - `205ad97f` aplica modificadores Ctrl/Alt de teclas extra al texto del IME; `f74de286`, `10013b14`, `75b4c8be` y `d537fc6b` corrigen el feedback visual de teclas extra (tinte de fondo, sin remanente azul, flash de 50 ms).
   - `c3a1f18f` adjuntos de imágenes desde el portapapeles Android/Gboard mediante archivo temporal y pegado de rutas locales de OpenCode.
-- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `c3a1f18f`):
+  - `9abc29c0` opción «Adjuntar archivos…» en el menú More: selector nativo múltiple, copia temporal de compatibles ≤20 MB, rutas reales Android para incompatibles o >20 MB y espejo de chips PDF/Video/SVG.
+- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `9abc29c0`):
   - `patches/0001-termux-kitty-graphics-pr5238.patch` (6 archivos, +3440/−45): base Kitty del PR `#5238`.
   - `patches/0002-termux-ime-dashboard-official.patch` (37 archivos, +5285/−52): capas propias de renderizado/rendimiento, IME/Gboard, correcciones de teclas extra y dashboard.
   - `patches/0003-ci-official-kitty-build.patch` (2 archivos, +27/−0): workflows `debug_build.yml` y `run_tests.yml`.
   - `patches/0004-termux-ime-image-attachments.patch` (7 archivos, +778/−11): `Api25ImageContent`, `ImagePasteBridge`, `ImeImageAttachment`, enganche en `TerminalView`/clientes de pegado y `ImeImageAttachmentTest`.
+  - `patches/0005-termux-ime-file-attachments.patch` (7 archivos, +895/−48): selector `ACTION_OPEN_DOCUMENT`, `AndroidFilePathResolver`, ampliación de `ImagePasteBridge`/`ImeImageAttachment`/`TerminalView`, textos y tests.
 - Scripts opcionales de dashboard de shell: `extras/termux-home/`.
 
 ## APK de referencia
 
 | Campo | Valor |
 |---|---|
-| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-image-paste-wip-arm64.apk` |
-| SHA-256 | `34924ea024791070203788b2e30ed17ed8b0104262052b554916ba802a2bdee5` |
-| Tamaño | `38,917,222` bytes |
+| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk` |
+| SHA-256 | `4f9d3f01e4ccb9b1cf802e2645e9f9eb1e3dd548c274d7c33acc3c0cc2341a81` |
+| Tamaño | `38,574,782` bytes |
 | package | `com.termux` |
 | versionCode | `1002` |
-| versionName | `0.118.3+ime-image-wip` |
+| versionName | `0.118.3+attach-files-wip` |
 | ABI | `arm64-v8a` (única en `lib/`) |
-| Firma | v2 verificada (certificado testkey; empaquetado debug de Termux) |
+| Firma | v1+v2 verificada (certificado testkey; empaquetado debug de Termux) |
 | Certificado SHA-256 | `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Firma | testkey pública de Termux (`testkey_untrusted.jks`) |
-| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent` presentes |
+| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker` presentes |
 | Actividad de inicio | `com.termux.app.TermuxActivity` (sin Termux Launcher) |
 | Draft release de prueba | no usado en esta build local (el run de CI histórico es de `714e216f`) |
-| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-image-paste-wip-arm64.apk` |
+| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-attach-files-wip-arm64.apk` |
 
-La APK anterior validada `termux-ime-opencode-1002-official-kitty-d537fc6-arm64.apk` y la referencia `714e216f` permanecen en `/data/data/com.termux/files/home/backups/`.
+La APK anterior validada `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
 
 Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y `backups/termux-ime-opencode-1002-GOOD-2522c98-arm64.apk`, SHA-256 `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3`.
 
@@ -56,18 +59,18 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 ## Tests y CI
 
 - Local (Termux):
-  - `:terminal-view:testDebugUnitTest`: **21 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 6), 0 fallos.
+  - `:terminal-view:testDebugUnitTest`: **24 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 9), 0 fallos.
   - `:terminal-emulator:testDebugUnitTest`: **229 tests** (`KittyGraphicsTest`, `KittyPlacementLayerTest`, `DecSetTest` y suite oficial), 0 fallos.
-  - Total local: **250 tests, 0 fallos**.
+  - Total local: **253 tests, 0 fallos**.
   - `:app:compileDebugJavaWithJavac` correcto con `-Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2`; la suite `:app:testDebugUnitTest` no corre en Termux/arm64 por el `aapt2` Linux x86_64.
-- CI Linux (referencia histórica `714e216f`; el commit `c3a1f18f` aún no tiene run de CI propio):
+- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f` y `9abc29c0` aún no tienen run de CI propio):
   - Build push (`ime-opencode-official-kitty`): run `50519908403` — success (`apt-android-7` y `apt-android-5`).
   - Unit tests push: run `50519908367` — success (incluye `:app:testDebugUnitTest`).
 - Cobertura nueva relevante:
   - `KittyGraphicsTest`: protocolo base del PR, splits de payload y `append` en tamaños arbitrarios 1..19/13 (incluye padding y datos tras padding), invalid base64 en trozos, etc.
   - `KittyPlacementLayerTest`: anclaje a fila al hacer scroll, borrado y limpieza de placements.
   - `DecSetTest`: `?2026h/l`, `DECRQM ?2026$p`, timeout y reset.
-  - `ImeImageAttachmentTest`: MIME aceptados y alias, extensión por magic bytes PNG/JPEG/GIF/WebP/AVIF, fallback a MIME declarado y numeración de chips `[Image N]`.
+  - `ImeImageAttachmentTest`: MIME aceptados y alias, extensión por magic bytes PNG/JPEG/GIF/WebP/AVIF, fallback a MIME declarado, clasificación de archivos del selector (imágenes/PDF/SVG/vídeo con `rich_media`), saneado de nombres temporales, numeración independiente de chips `[Image N]`/`[PDF N]`/`[Video N]` y etiquetas `[SVG: nombre]`.
 
 ## Dispositivo de pruebas
 
@@ -114,6 +117,12 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - **Validación inicial del usuario:** con la APK `0.118.3+ime-image-wip` instalada, una captura pegada desde el portapapeles/Gboard aparece en OpenCode como adjunto `[Image 1]` y queda respaldada por el archivo temporal `/data/user/0/com.termux/cache/opencode-paste/pasted-1797713997839-2.jpg`; el prompt no recibe Base64.
 - Pendiente de matriz completa en dispositivo: pegado de texto normal tras el cambio, composición/acentos/emoji y posición del cursor, varias imágenes si Gboard ofrece multiselección, formatos no soportados y límites de 20 MB.
 
+### Selector de archivos y PDF (`9abc29c0`)
+
+- **Validación del usuario:** desde la opción «Adjuntar archivos…» del menú More se seleccionó `User_guide.pdf`; Termux lo copió a `/data/user/0/com.termux/cache/opencode-paste/User_guide.pdf` (2.634.853 bytes, SHA-256 `6db96e93a97146cb642a0322f4c2217b03fb1c7589f21af93bca7c351f158c9f`, PDF 1.4 de 10 páginas, sin contraseña) y OpenCode mostró el chip `[PDF 1]`.
+- El modelo activo (DeepSeek V4.1 Flash) no acepta entrada PDF y OpenCode mostró `ERROR: Cannot read "User_guide.pdf" (this model does not support pdf input)`. El archivo sí quedó accesible en la ruta temporal y su texto se pudo extraer por Python/pypdf (primera página: «Welcome Guide | PFD tools for productive people | www.ilovepdf.com»). Hace falta un modelo con modalidad PDF para enviarlo como adjunto al modelo.
+- Pendiente de probar en dispositivo: archivos incompatibles (p. ej. `.docx`/`.zip`) y >20 MB usando ruta real Android, selección mixta, multiselección, vídeo/SVG y proveedores en nube sin ruta (deben avisar y omitirse).
+
 ## Logs de diagnóstico
 
 - `terminal_view_key_logging_enabled` ausente/false por defecto.
@@ -131,4 +140,5 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - **Reconstrucción multilínea:** heurística; se rechaza cuando el prompt toca el borde superior o el contenido es ambiguo, prefiriendo resync/reset.
 - **Placeholder en inglés:** actualizar `ImePromptText.isPromptPlaceholderLine` si se localiza o cambia.
 - **Adjuntos de imágenes:** el camino Gboard requiere Android 7.1+ (`commitContent`) y que Gboard ofrezca la imagen; solo se aceptan `png/jpeg/gif/webp/avif` (HEIC u otros se ignoran sin cambiar el pegado actual). Límites de OpenCode por paste: 20 MB y 32 rutas; si se superan se separan lotes o se descarta. Los temporales viven en `cache/opencode-paste/` y se podan a los 7 días (los `.part` a la hora). La etiqueta del espejo se predice y el resync existente corrige si OpenCode cambia el contador. La selección múltiple real de Gboard y la composición activa al adjuntar deben verificarse tras actualizaciones de Gboard/OpenCode.
+- **Selector de archivos y rutas reales:** compatibles ≤20 MB se copian a `cache/opencode-paste/` (nombre saneado sin espacios); incompatibles o >20 MB no se copian y se resuelven a ruta real Android (ExternalStorage/Downloads/MediaStore/TermuxDocuments/`_data`). Proveedores en nube sin ruta real se omiten con toast. El pegado de rutas visibles usa un bracketed paste por ruta con 250 ms de espera; rutas extremadamente largas (>150 caracteres) pueden activar la compactación normal de OpenCode. El PDF/vídeo/imagen/audio requiere que el modelo declare esa modalidad; OpenCode reemplaza el adjunto por un error de texto si no la soporta (caso observado con PDF y DeepSeek V4.1 Flash).
 - **versionCode/firma:** respetar `1002` y testkey; una instalación previa con `versionCode` mayor exige subir el nuestro antes de instalar encima.

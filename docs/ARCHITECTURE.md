@@ -4,7 +4,7 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de cuatro capas:
+Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de cinco capas:
 
 1. **Base Kitty oficial (parche `0001-termux-kitty-graphics-pr5238.patch`)**: contenido del PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) de Kota Matsumoto (`@kotamat`), commit de la PR `27eea1b9` (aplicado como `fed55ef6`). Añade `KittyImage`, `TerminalEmulator.doApcKittyGraphics`, `TerminalBitmap.buildForKittyImage`, soporte en `TerminalBuffer` y tests `KittyGraphicsTest`; conserva Sixel, iTerm y TIFF del upstream.
 2. **Capas propias de renderizado/rendimiento e IME/dashboard (parche `0002-termux-ime-dashboard-official.patch`)**:
@@ -24,13 +24,20 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
      - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
      - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
      - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
-     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 21 en `terminal-view`.
+     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 24 en `terminal-view`.
 3. **CI opcional (parche `0003-ci-official-kitty-build.patch`)**: añade la rama `ime-opencode-official-kitty` al CI y el draft release `ime-opencode-1002-official-kitty-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
 4. **Adjuntos de imágenes desde el portapapeles (parche `0004-termux-ime-image-attachments.patch`)**:
    - `Api25ImageContent.java`: wrapper API 25+ de `InputConnection` que declara `EditorInfo.contentMimeTypes` y atiende `commitContent(InputContentInfo, flags, opts)`; pide/libera el permiso temporal de lectura.
    - `ImagePasteBridge.java`: copia el URI de contenido a un archivo `.png/.jpg/.gif/.webp/.avif` en `cache/opencode-paste/` con límite de 20 MB, validando magic bytes/MIME y limpiando temporales antiguos.
    - `ImeImageAttachment.java`: mapeo MIME/extensión, detección por cabecera y predicción de etiquetas `[Image N]` para el espejo.
-   - `TerminalView.java`: encola lotes (máx. 32 rutas / 20 MB), pega las rutas temporales con bracketed paste para que OpenCode ejecute su `resolvePastedAttachments` existente y actualiza el espejo/cursor; también cubre pegado de Termux (`PASTE`, `Ctrl+Alt+V`, `Ctrl+V`, botón central) solo cuando hay imagen compatible. `ImeImageAttachmentTest.java` añade 6 tests JVM.
+   - `TerminalView.java`: encola lotes (máx. 32 rutas / 20 MB), pega las rutas temporales con bracketed paste para que OpenCode ejecute su `resolvePastedAttachments` existente y actualiza el espejo/cursor; también cubre pegado de Termux (`PASTE`, `Ctrl+Alt+V`, `Ctrl+V`, botón central) solo cuando hay imagen compatible. `ImeImageAttachmentTest.java` añade tests JVM.
+5. **Selector de archivos desde More (parche `0005-termux-ime-file-attachments.patch`)**:
+   - `TermuxActivity.java`: añade `Adjuntar archivos…` a `onCreateContextMenu()` solo si `mIsOpencodeForeground`, lanza `ACTION_OPEN_DOCUMENT` con `EXTRA_ALLOW_MULTIPLE` y `*/*`, y recoge URIs de `ClipData`/`data` en `onActivityResult`.
+   - `AndroidFilePathResolver.java`: resuelve ruta real Android para incompatibles o >20 MB (ExternalStorage, Downloads, MediaStore, TermuxDocuments, `_data` genérico); devuelve null en proveedores sin ruta local.
+   - `ImagePasteBridge.java`: `enqueuePickedFiles()` clasifica por extensión/MIME y tamaño, copia compatibles ≤20 MB a temporal con nombre saneado o resuelve ruta real para el resto; entrega listas y errores al hilo principal.
+   - `ImeImageAttachment.java`: reglas de compatibilidad (imágenes, PDF, SVG y vídeo solo con `rich_media`), saneado de nombres temporales y predicción combinada de chips `[Image N]`/`[PDF N]`/`[Video N]`/`[SVG: nombre]`.
+   - `TerminalView.java`: adjunta primero los compatibles en lotes y después inserta las rutas reales como texto visible una por línea (con espera entre inserciones para que OpenCode procese cada pegado); muestra toast y omite los archivos sin ruta real. `ImeImageAttachmentTest.java` añade tests de clasificación, saneado y chips mixtos.
+   - `strings.xml`: textos `action_attach_files`, `msg_attach_files_unavailable`, `msg_attach_files_no_picker`.
 
 ## Flujo general
 
@@ -253,6 +260,15 @@ En `TerminalView.onKeyDown()` (con `mUseTextInputType`):
 - El espejo IME predice los chips y el cursor, conserva el texto de una composición activa y se sincroniza con el frame real de OpenCode; si el formato no es compatible o falla la lectura, se descarta sin inyectar texto. El pegado de texto (`commitText`/`replaceText`) y las acciones sin imagen quedan intactos.
 - En Gboard, la imagen se ofrece solo si el IME respeta Commit Content; la selección múltiple de Gboard y los formatos no soportados (p. ej. HEIC) quedan fuera del camino automático.
 
+### Selector de archivos desde el menú More
+
+- Al pulsar `More…` en la selección de texto, `TermuxActivity.onCreateContextMenu()` añade `Adjuntar archivos…` cuando OpenCode está en primer plano. La opción abre el selector nativo (`ACTION_OPEN_DOCUMENT`, `CATEGORY_OPENABLE`, `*/*`, `EXTRA_ALLOW_MULTIPLE=true`).
+- En segundo plano se consulta nombre/tamaño/MIME de cada URI:
+  - **Compatible y ≤20 MB:** se copia a `cache/opencode-paste/<nombre-saneado>.<ext>` y se encola para pastar como lote bracketed (máx. 32 rutas/20 MB) que OpenCode convierte en chips `[Image N]`, `[PDF N]`, `[Video N]` (si `experimental.rich_media`) o `[SVG: nombre]`.
+  - **Incompatible o >20 MB:** no se copia; `AndroidFilePathResolver` obtiene la ruta real (ExternalStorage, Downloads, MediaStore, TermuxDocuments, `_data`/`relative_path`) y se encola como línea de texto visible independiente, después de los chips compatibles.
+  - **Sin ruta real (nube) o fallo:** se avisa con un toast y se omite, continuando con el resto.
+- El espejo IME predice los chips compatibles con contadores independientes por tipo y luego inserta cada ruta con su salto de línea; se mantienen los resets/resync existentes y el pegado normal de texto no cambia.
+
 ## 9. Dashboard Termux Home e inicio rápido
 
 La app Termux añade UI y lógica para el dashboard, separada del espejo IME:
@@ -281,3 +297,4 @@ La app Termux añade UI y lógica para el dashboard, separada del espejo IME:
 - Los logs de diagnóstico dependen del toggle de Termux y del nivel de log; si se quiere una build 100% sin código de diagnóstico, eliminarlos explícitamente antes de publicar (no recomendado si se quiere depurar).
 - `versionCode` y firma deben respetarse para actualizar sin desinstalar. La build actual usa `versionCode 1002` (referencia de esta línea de pruebas); si el dispositivo tiene instalado un `versionCode` mayor, hay que subir el nuestro antes de instalar encima.
 - Los adjuntos de imágenes dependen de `EditorInfo.contentMimeTypes`/`commitContent` (API ≥ 25, Gboard con Commit Content), de los formatos de extensión que OpenCode reconoce en `resolvePastedAttachments` y de sus límites (20 MB / 32 rutas por paste). Gboard puede ofrecer también GIF/stickers al declarar tipos de imagen; si molesta, hay que acotar los MIME o validar el origen. La composición activa y la multiselección real de Gboard deben validarse en dispositivo tras cambios de Gboard/OpenCode.
+- El selector de archivos resuelve rutas reales solo cuando el proveedor las expone (almacenamiento local/MediaStore/Termux); proveedores en nube sin ruta se omiten con aviso. Los archivos compatibles ≤20 MB se duplican temporalmente en `cache/opencode-paste/` (poda a 7 días); los incompatibles/mayores usan la ruta original sin copia. Los PDF/imágenes/audio/vídeo requieren que el modelo declare la modalidad correspondiente (p. ej. DeepSeek V4.1 Flash no acepta PDF y OpenCode muestra `this model does not support pdf input`). En rutas reales extremadamente largas (>150 caracteres) OpenCode puede compactar el pegado normal en `[Pasted ~N lines]`.

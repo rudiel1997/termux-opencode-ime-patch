@@ -54,7 +54,7 @@ git diff --stat e2b18af..pr-5238
 Opciones según su estado:
 
 - **Sigue abierto con base antigua**: actualiza primero `upstream/master`; si el PR tiene commits nuevos, regenera `patches/0001-termux-kitty-graphics-pr5238.patch` como el diff del PR contra la base que le corresponda (no contra `e2b18af` si este quedó atrás) y resuelve el rebase de 0001 en la rama nueva.
-- **Ya está fusionado en `master`**: `patches/0001-...` deja de ser necesario; aplica 0002, 0003 y 0004 y adapta 0002/0004 a la implementación fusionada (los conflictos se concentran en los mismos archivos Kitty y en `TerminalView`).
+- **Ya está fusionado en `master`**: `patches/0001-...` deja de ser necesario; aplica 0002, 0003, 0004 y 0005 y adapta 0002/0004/0005 a la implementación fusionada (los conflictos se concentran en los mismos archivos Kitty y en `TerminalView`).
 
 ## 2. Crear la rama nueva
 
@@ -81,10 +81,12 @@ git add -A && git commit -m "feat: IME/Gboard, dashboard and Kitty layer on offi
 # opcional CI:
 git apply /ruta/a/termux-opencode-ime-patch/patches/0003-ci-official-kitty-build.patch
 
-# adjuntos de imágenes (opcional, encima de 0002):
+# adjuntos de imágenes y selector de archivos (opcional, encima de 0002):
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0004-termux-ime-image-attachments.patch
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0004-termux-ime-image-attachments.patch
-git add -A && git commit -m "feat(ime): attach clipboard images via OpenCode local paste"
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0005-termux-ime-file-attachments.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0005-termux-ime-file-attachments.patch
+git add -A && git commit -m "feat(ime): attach clipboard images and picked files"
 ```
 
 Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
@@ -165,7 +167,16 @@ Conserva íntegras las piezas del espejo IME:
 - `ImagePasteBridge.java`: copia del URI al archivo temporal privado con límite de 20 MB, validación de magic bytes/MIME, permiso temporal y poda de temporales.
 - `ImeImageAttachment.java`: MIME aceptados/extensiones, detección por cabecera y texto de chips `[Image N]`.
 - `TerminalView.java`: `pasteImageFromClipboard()`, encolado por lotes (32 rutas / 20 MB), `injectImageAttachmentPaths()` y enganche en `onCreateInputConnection()`, `onKeyDown()` (`Ctrl+V` con imagen) y acciones de pegado de los clientes. No debe romper `commitText`/`replaceText` ni el espejo IME.
-- `ImeImageAttachmentTest.java`: 6 tests JVM.
+- `ImeImageAttachmentTest.java`: tests JVM.
+
+### Selector de archivos y rutas reales (`parche 0005`)
+
+- `TermuxActivity.java`: ítem `Adjuntar archivos…` en `onCreateContextMenu()` solo si `mIsOpencodeForeground`; `launchDocumentPicker()` con `ACTION_OPEN_DOCUMENT`, `CATEGORY_OPENABLE`, `*/*`, `EXTRA_ALLOW_MULTIPLE`; recogida de URIs de `ClipData`/`data` en `onActivityResult` y llamada a `TerminalView.attachFilesFromPicker()`. Recursos de texto en `strings.xml`.
+- `AndroidFilePathResolver.java`: resolución de ruta real para `com.android.externalstorage.documents`, descargas, MediaStore, `com.termux.documents`, `raw:` y `_data`/`relative_path` genéricos. No debe devolver rutas para proveedores en nube; el llamador avisa y omite.
+- `ImagePasteBridge.java`: `enqueuePickedFiles()`/`preparePickedFiles()`/`copyPickedFileToTemp()`; conserva `enqueue()` para imágenes del IME. Los compatibles ≤20 MB se copian a `cache/opencode-paste/`; incompatibles o >20 MB no se copian.
+- `ImeImageAttachment.java`: `compatibleExtensionForFile()`, `isCompatibleExtension()` (imágenes/PDF/SVG; vídeo solo con `rich_media`), `sanitizeTemporaryFileName()` y `mirrorAttachmentTextForPaths()` para chips `[Image N]`/`[PDF N]`/`[Video N]`/`[SVG: nombre]`.
+- `TerminalView.java`: `attachFilesFromPicker()`, lectura de `experimental.rich_media` en `cli.json`, cola de lotes compatibles y cola de rutas visibles por línea con espera entre pegos; `injectCompatibleAttachmentPaths()` e `injectPlainPath()`; no romper el espejo ni el pegado normal.
+- `ImeImageAttachmentTest.java`: ampliado a 9 tests (clasificación de selector, saneado y chips mixtos).
 
 ### `TerminalBuffer`, `TerminalBitmap` y TIFF
 
@@ -185,7 +196,7 @@ Conserva íntegras las piezas del espejo IME:
 ### Tests y CI
 
 - `terminal-emulator/src/test`: `KittyGraphicsTest` (protocolo + splits + bulk), `KittyPlacementLayerTest` (anclaje/scroll/borrado/clear), `DecSetTest` (2026 reset, timeout, DECRQM), más el resto de la suite oficial. Referencia actual: **229 tests** en `terminal-emulator`.
-- `terminal-view/src/test`: `ImePromptTextTest` (15 tests) e `ImeImageAttachmentTest` (6 tests), **21 tests** en total.
+- `terminal-view/src/test`: `ImePromptTextTest` (15 tests) e `ImeImageAttachmentTest` (9 tests), **24 tests** en total.
 - Workflows: rama `ime-opencode-official-kitty`, draft `ime-opencode-1002-official-kitty-test`; si cambia el nombre de rama o `versionCode`, actualiza `debug_build.yml`, `run_tests.yml` y `scripts/verify-apk.sh`.
 - Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`, SHA-256 `b6da0148…48ee5e1`).
 
@@ -223,9 +234,10 @@ Debe comprobar `com.termux`, `versionCode 1002`, `arm64-v8a`, firma v1+v2 con el
 
 - IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`;
 - Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`;
-- Adjuntos de imágenes: `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`.
+- Adjuntos de imágenes: `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`;
+- Selector de archivos: `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`.
 
-Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-image-paste-wip-arm64.apk` (o nombre equivalente), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk` (o nombre equivalente), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
 
 ## 7. Instalación y prueba real
 
@@ -235,7 +247,7 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-image-paste
    adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
-   sha256sum /sdcard/Download/termux-ime-opencode-1002-official-kitty-arm64.apk
+   sha256sum /sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk
    ```
 3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
    - primer arranque con `show_native_home=false`, overlay nativo, drawer, actualizar y comandos;
@@ -243,7 +255,8 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-image-paste
    - pegado compacto `[Pasted ~N lines]` y expansión de tokens;
    - **carga inicial simultánea de varias fotos/thumbnails, scroll con muchas imágenes, reaparición de imágenes ya vistas y salida a shell normal**;
    - teclas extra contextuales (`extra-keys`/`extra-keys-shell`) en una sola fila y pegado desde ambos portapapeles;
-   - adjuntos de imágenes desde Gboard/portapapeles: chip `[Image N]`, archivo temporal en `cache/opencode-paste/`, pegado de texto intacto, composición/cursor y límites.
+   - adjuntos de imágenes desde Gboard/portapapeles: chip `[Image N]`, archivo temporal en `cache/opencode-paste/`, pegado de texto intacto, composición/cursor y límites;
+   - selector «Adjuntar archivos…» de More: PDF/imagen/SVG/vídeo compatible copiado a temporal, archivos incompatibles o >20 MB con ruta real visible una por línea, mezcla, nube omitida y modalidad del modelo (PDF requiere modelo con soporte PDF).
 
 ## 8. Si el parche nuevo necesita cambios
 
@@ -265,9 +278,14 @@ git diff <base-upstream>..HEAD -- .github/workflows \
   > patches/0003-ci-official-kitty-build.patch
 
 # 0004: adjuntos de imágenes (encima de 0002)
-git diff <commit-antes-de-imagenes>..HEAD -- \
+git diff <commit-antes-de-imagenes>..<commit-antes-de-selector> -- \
   app terminal-emulator terminal-view termux-shared \
   > patches/0004-termux-ime-image-attachments.patch
+
+# 0005: selector de archivos y rutas reales (encima de 0004)
+git diff <commit-antes-de-selector>..HEAD -- \
+  app terminal-emulator terminal-view termux-shared \
+  > patches/0005-termux-ime-file-attachments.patch
 ```
 
-Comprueba en un checkout limpio que los cuatro aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
+Comprueba en un checkout limpio que los cinco aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
