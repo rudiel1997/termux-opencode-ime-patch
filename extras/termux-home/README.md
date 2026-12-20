@@ -26,8 +26,15 @@ sesiones vacía.
 ## Comportamiento
 
 - `termux-dashboard`: abre el dashboard manualmente.
-- `termux-update`: ejecuta `pkg update && pkg upgrade -y` registrando el log en
+- `termux-update`: usa `apt-get` directamente sobre el mirror ya configurado
+  (`apt-get update` + `apt-get -y full-upgrade`), sin el rastreo de todos los mirrors de
+  `pkg` ni el warning de CLI inestable de `apt`. Registra el log en
   `~/.local/state/termux-home/termux-update.log` y la fecha en `last-update`.
+  - `--check` solo actualiza índices.
+  - Si el mirror configurado falla, prueba el mirror oficial `packages-cf.termux.dev`
+    y, si funciona, corrige el `chosen_mirrors` roto apuntando al mirror real.
+  - Repara automáticamente un `chosen_mirrors` que apunte a un destino inexistente
+    (como `mirrors/all`) para que `pkg` tampoco recorra los 71 mirrors.
 - `termux-home.sh`: define el prompt de dos líneas, el dashboard (`Enter` terminal, `o` OpenCode,
   `u` actualizar, `e` espacio, `l` logs, `r` refrescar, `1-9` sesiones recientes) y carga la
   configuración de `~/.config/termux-home/config.sh` (`TERMUX_HOME_MAX_SESSIONS`).

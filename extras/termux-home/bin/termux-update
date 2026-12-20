@@ -1,13 +1,22 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Actualiza los repositorios y los paquetes de Termux de forma segura y registrada.
+# Actualiza los índices y paquetes de Termux de forma rápida y registrada.
+# Usa apt-get directamente sobre el mirror ya configurado: una sola actualización
+# de índices, sin el rastreo de todos los mirrors de pkg ni el warning de apt CLI.
+# Si el mirror actual falla, prueba el mirror oficial por defecto y avisa.
 # Uso:
-#   termux-update            -> pkg update && pkg upgrade -y
-#   termux-update --check    -> solo pkg update
+#   termux-update            -> apt-get update + apt-get -y full-upgrade
+#   termux-update --check    -> solo apt-get update
 set -u
 
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 LOG_DIR="$HOME/.local/state/termux-home"
 LOG="$LOG_DIR/termux-update.log"
 STAMP="$LOG_DIR/last-update"
+APT_ETC="$PREFIX/etc/apt"
+SOURCES="$APT_ETC/sources.list"
+SOURCES_D="$APT_ETC/sources.list.d"
+MIRROR_BASE_DIR="$PREFIX/etc/termux/mirrors"
+CHOSEN_MIRRORS="$PREFIX/etc/termux/chosen_mirrors"
 mkdir -p "$LOG_DIR" 2>/dev/null || true
 
 CHECK_ONLY=0
@@ -16,7 +25,7 @@ for arg in "$@"; do
         --check) CHECK_ONLY=1 ;;
         -h|--help)
             echo "Uso: termux-update [--check]"
-            echo "  --check  Solo actualiza las listas de paquetes (pkg update)."
+            echo "  --check  Solo actualiza los índices (apt-get update)."
             exit 0
             ;;
         *)
@@ -26,8 +35,8 @@ for arg in "$@"; do
     esac
 done
 
-if ! command -v pkg >/dev/null 2>&1; then
-    echo "No se encontró el comando pkg de Termux." >&2
+if ! command -v apt-get >/dev/null 2>&1; then
+    echo "No se encontró apt-get de Termux." >&2
     exit 1
 fi
 
@@ -38,38 +47,175 @@ fi
 
 ts() { date '+%Y-%m-%d %H:%M:%S'; }
 
+CHOSEN_WAS_SYMLINK=0
+CHOSEN_TARGET=""
+if [ -L "$CHOSEN_MIRRORS" ]; then
+    CHOSEN_WAS_SYMLINK=1
+    CHOSEN_TARGET=$(readlink "$CHOSEN_MIRRORS" 2>/dev/null || true)
+fi
+
+BACKUP_DIR=""
+cleanup() {
+    if [ -n "$BACKUP_DIR" ]; then
+        rm -rf "$BACKUP_DIR" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+APT_OPTS=(
+    -o Acquire::Retries=1
+    -o Acquire::http::Timeout=10
+    -o Acquire::https::Timeout=10
+)
+export DEBIAN_FRONTEND=noninteractive
+export APT_LISTCHANGES_FRONTEND=none
+
 {
     echo
     echo "=== termux-update $(ts) ==="
     if [ "$CHECK_ONLY" -eq 1 ]; then
-        echo "Modo: solo actualizar repositorios (pkg update)"
+        echo "Modo: solo actualizar índices (apt-get update)"
     else
-        echo "Modo: actualizar repositorios y paquetes (pkg update && pkg upgrade -y)"
+        echo "Modo: actualizar índices y paquetes (apt-get update + full-upgrade)"
     fi
 } | tee -a "$LOG"
 
-run_update() {
-    if [ "$CHECK_ONLY" -eq 1 ]; then
-        pkg update
-    else
-        pkg update && pkg upgrade -y
+run_logged() {
+    if [ -t 1 ]; then
+        "$@" 2>&1 | tee -a "$LOG"
+        return "${PIPESTATUS[0]}"
+    fi
+    "$@" >>"$LOG" 2>&1
+}
+
+current_main_url() {
+    sed -n 's/^[[:space:]]*deb[[:space:]]\+\(https\?:\/\/[^[:space:]]\+\).*/\1/p' "$SOURCES" 2>/dev/null | head -n1
+}
+
+find_mirror_config_for_main() {
+    local url="$1" cfg
+    [ -n "$url" ] || return 0
+    if [ -r "$MIRROR_BASE_DIR/default" ] && grep -qF "MAIN=\"$url\"" "$MIRROR_BASE_DIR/default" 2>/dev/null; then
+        printf '%s\n' "$MIRROR_BASE_DIR/default"
+        return 0
+    fi
+    while IFS= read -r cfg; do
+        [ -r "$cfg" ] || continue
+        if grep -qF "MAIN=\"$url\"" "$cfg" 2>/dev/null; then
+            printf '%s\n' "$cfg"
+            return 0
+        fi
+    done < <(find "$MIRROR_BASE_DIR" -type f ! -name default ! -name '*.dpkg-*' ! -name '*~' 2>/dev/null)
+}
+
+set_chosen_mirror() {
+    local cfg="$1"
+    [ -n "$cfg" ] || return 0
+    if [ -L "$CHOSEN_MIRRORS" ] || [ ! -e "$CHOSEN_MIRRORS" ]; then
+        rm -f "$CHOSEN_MIRRORS" 2>/dev/null || true
+        ln -s "$cfg" "$CHOSEN_MIRRORS" 2>/dev/null || true
     fi
 }
 
-if [ -t 1 ]; then
-    run_update 2>&1 | tee -a "$LOG"
-    rc=${PIPESTATUS[0]}
-else
-    run_update >>"$LOG" 2>&1
-    rc=$?
-fi
+repair_broken_chosen_mirror() {
+    if [ -L "$CHOSEN_MIRRORS" ] && [ ! -e "$CHOSEN_MIRRORS" ]; then
+        local cfg
+        cfg=$(find_mirror_config_for_main "$(current_main_url)" 2>/dev/null || true)
+        if [ -n "$cfg" ]; then
+            set_chosen_mirror "$cfg"
+            echo "chosen_mirrors reparado -> $cfg" | tee -a "$LOG"
+        fi
+    fi
+}
 
-if [ "$rc" -ne 0 ]; then
-    echo "termux-update falló (código $rc). Revisa $LOG" >&2
-    exit "$rc"
+apply_mirror_config() {
+    local cfg="$1"
+    [ -r "$cfg" ] || return 1
+    local MAIN="" X11="" ROOT="" WEIGHT=""
+    # shellcheck disable=SC1090
+    . "$cfg"
+    [ -n "${MAIN:-}" ] || return 1
+    printf 'deb %s stable main\n' "$MAIN" > "$SOURCES" || return 1
+    if [ -f "$SOURCES_D/x11.list" ]; then
+        [ -n "${X11:-}" ] || return 1
+        printf 'deb %s x11 main\n' "$X11" > "$SOURCES_D/x11.list" || return 1
+    fi
+    if [ -f "$SOURCES_D/root.list" ]; then
+        [ -n "${ROOT:-}" ] || return 1
+        printf 'deb %s root stable\n' "$ROOT" > "$SOURCES_D/root.list" || return 1
+    fi
+    return 0
+}
+
+backup_sources() {
+    local tmp_root="${TMPDIR:-$PREFIX/tmp}"
+    mkdir -p "$tmp_root" 2>/dev/null || true
+    BACKUP_DIR=$(mktemp -d "$tmp_root/termux-update.XXXXXX") || return 1
+    if [ -f "$SOURCES" ]; then
+        cp -p "$SOURCES" "$BACKUP_DIR/sources.list" || return 1
+    fi
+    if [ -d "$SOURCES_D" ]; then
+        cp -a "$SOURCES_D" "$BACKUP_DIR/sources.list.d" || return 1
+    fi
+    return 0
+}
+
+restore_sources() {
+    [ -n "$BACKUP_DIR" ] || return 0
+    if [ -f "$BACKUP_DIR/sources.list" ]; then
+        cp -p "$BACKUP_DIR/sources.list" "$SOURCES" 2>/dev/null || true
+    fi
+    if [ -d "$BACKUP_DIR/sources.list.d" ]; then
+        rm -rf "$SOURCES_D" 2>/dev/null || true
+        cp -a "$BACKUP_DIR/sources.list.d" "$SOURCES_D" 2>/dev/null || true
+    fi
+    if [ "$CHOSEN_WAS_SYMLINK" -eq 1 ]; then
+        if [ -n "$CHOSEN_TARGET" ]; then
+            rm -f "$CHOSEN_MIRRORS" 2>/dev/null || true
+            ln -s "$CHOSEN_TARGET" "$CHOSEN_MIRRORS" 2>/dev/null || true
+        fi
+    fi
+}
+
+update_indices() {
+    run_logged apt-get "${APT_OPTS[@]}" update
+    local rc=$?
+    if [ "$rc" -eq 0 ]; then
+        return 0
+    fi
+
+    echo "El mirror configurado falló (código $rc). Probando mirror oficial por defecto..." | tee -a "$LOG"
+    if ! backup_sources; then
+        echo "No se pudo respaldar la configuración de apt; no se cambia de mirror." | tee -a "$LOG"
+        return 1
+    fi
+    if apply_mirror_config "$MIRROR_BASE_DIR/default"; then
+        run_logged apt-get "${APT_OPTS[@]}" update
+        rc=$?
+        if [ "$rc" -eq 0 ]; then
+            set_chosen_mirror "$MIRROR_BASE_DIR/default"
+            echo "Mirror cambiado a: $MIRROR_BASE_DIR/default" | tee -a "$LOG"
+            return 0
+        fi
+    fi
+    restore_sources
+    echo "No se pudo actualizar con el mirror actual ni con el oficial. Revisa tu conexión." | tee -a "$LOG"
+    return 1
+}
+
+if ! update_indices; then
+    echo "termux-update falló al actualizar índices. Revisa $LOG" >&2
+    exit 1
 fi
+repair_broken_chosen_mirror
 
 if [ "$CHECK_ONLY" -eq 0 ]; then
+    run_logged apt-get "${APT_OPTS[@]}" -y full-upgrade
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "termux-update falló al actualizar paquetes (código $rc). Revisa $LOG" >&2
+        exit "$rc"
+    fi
     ts > "$STAMP"
     echo "Paquetes actualizados correctamente. Log: $LOG"
 else
