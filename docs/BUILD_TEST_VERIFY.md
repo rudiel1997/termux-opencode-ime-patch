@@ -8,11 +8,11 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `9abc29c0`:
+Resultado esperado en la referencia `026474dc`:
 
-- `:terminal-view`: **24 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 9), 0 fallos.
+- `:terminal-view`: **26 tests** (`ImePromptTextTest` 17 + `ImeImageAttachmentTest` 9), 0 fallos.
 - `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
-- Total local: **253 tests**, 0 fallos.
+- Total local: **255 tests**, 0 fallos.
 
 `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64 que descarga Gradle; esa tarea se valida en CI Linux. Para comprobar solo la compilación Java de la app en Termux puede usarse el `aapt2` de Termux:
 
@@ -32,7 +32,7 @@ El workflow `patches/0003-ci-official-kitty-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia históricos (`714e216f`; los commits `c3a1f18f` y `9abc29c0` aún no tienen run de CI propio):
+Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0` y `026474dc` aún no tienen run de CI propio):
 
 - Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
 - Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
@@ -85,19 +85,19 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+attach-files-wip`) |
+| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+agent-prompt-wip`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
-| Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi` y `findPastedTokens` en alguna `classes*.dex` |
+| Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix` y `isPromptShapeAt` en alguna `classes*.dex` |
 | Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
 | Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache` y `readImageBytes` en alguna `classes*.dex` |
 | Código adjuntos de imágenes | `ImeImageAttachment`, `ImagePasteBridge` y `Api25ImageContent` en alguna `classes*.dex` |
 | Código selector de archivos | `AndroidFilePathResolver`, `enqueuePickedFiles` y `attachFilesFromPicker` en alguna `classes*.dex` |
-| SHA-256 de referencia | `4f9d3f01e4ccb9b1cf802e2645e9f9eb1e3dd548c274d7c33acc3c0cc2341a81` |
+| SHA-256 de referencia | `00c0fd25d8cde880bed3ca69268a4c51c5b2e85a4a04b121e19408eabaee779d` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-official-kitty-arm64.apk`/`termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -106,7 +106,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -205,6 +205,14 @@ Mediciones de referencia de esta línea:
 7. Selecciona un archivo desde un proveedor en nube sin ruta local accesible: debe mostrarse un toast de error y omitirse, sin bloquear los demás archivos.
 8. Cancela el selector sin elegir nada: el prompt no debe cambiar.
 9. Validación registrada: `User_guide.pdf` seleccionado → copia `/data/user/0/com.termux/cache/opencode-paste/User_guide.pdf` (2.634.853 bytes, PDF 1.4 de 10 páginas, SHA-256 `6db96e93…58c9f`) y chip `[PDF 1]`; el modelo DeepSeek mostró el error de modalidad PDF, pero el archivo fue accesible y su texto extraíble localmente con Python/pypdf.
+
+### 6.5.3 Agente distinto de Build y prompt del shell (`026474dc` / dashboard)
+
+1. En OpenCode, cambia a un agente diferente de Build (p. ej. Jailbreak, Plan o uno personalizado), escribe un prompt y envíalo: el espejo de Gboard debe vaciarse y mostrar el placeholder, sin conservar el texto enviado.
+2. Crea una pestaña nueva de OpenCode con el **mismo agente**, escribe un borrador distinto y vuelve a la pestaña anterior: el espejo debe mostrar el prompt vacío o el borrador de esa pestaña, nunca el texto de la otra sesión.
+3. Escribe `/models`, abre el diálogo y ciérralo con Escape con un agente no-Build: el prompt debe quedar vacío y detectable sin depender de `Build`/`esc`.
+4. En una sesión de shell nueva con el prompt de `extras/termux-home/termux-home.sh`, escribe un comando parcial y pulsa ↑/↓ varias veces: la línea debe reemplazarse limpiamente sin restos del borrador anterior (`adb connect 192.16pkg install opencode` ya no debe aparecer).
+5. En el dashboard, pulsa `r` o vuelve a abrirlo: el refresco de batería/IP debe lanzar una sola tanda de consultas Termux:API, actualizar `~/.cache/termux-home/status` y no crear un nuevo `termux-plugin_execution_command.log`.
 
 ### 6.6 Menús, picker y sesiones
 

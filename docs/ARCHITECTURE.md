@@ -4,7 +4,7 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de cinco capas:
+Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de seis capas:
 
 1. **Base Kitty oficial (parche `0001-termux-kitty-graphics-pr5238.patch`)**: contenido del PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) de Kota Matsumoto (`@kotamat`), commit de la PR `27eea1b9` (aplicado como `fed55ef6`). Añade `KittyImage`, `TerminalEmulator.doApcKittyGraphics`, `TerminalBitmap.buildForKittyImage`, soporte en `TerminalBuffer` y tests `KittyGraphicsTest`; conserva Sixel, iTerm y TIFF del upstream.
 2. **Capas propias de renderizado/rendimiento e IME/dashboard (parche `0002-termux-ime-dashboard-official.patch`)**:
@@ -15,7 +15,7 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
    - **Flujo de salida**: `TerminalSession` drena el PTY en lotes de hasta 64 KB con presupuesto de 4 ms por turno y respeta `DECSET 2026` (hold con timeout 150 ms renovable).
    - **IME/Gboard sobre el `TerminalView` oficial**:
      - `TerminalView.java`: bloque IME completo (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), `pasteText()` y `requestImeRestart()`.
-     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 15 tests JVM y helpers de tokens compactos, cursor atómico y word wrap compatible con OpenCode.
+     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 17 tests JVM y helpers de tokens compactos, cursor atómico, word wrap compatible con OpenCode y detección estructural de prompt/footer/borde independiente del agente.
      - Correcciones de modificadores Ctrl/Alt del IME y feedback visual de teclas extra (`ExtraKeysView.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`/`TermuxSharedProperties.java`).
      - `TerminalBuffer.java`: `getScreenRowText(int)` añadido para leer filas renderizadas; el resto de cambios de buffer son la capa de placements Kitty.
      - `TerminalBitmap.java`: `decodeKittyImageSource(...)` para el bitmap fuente de Kitty; se conserva `decodeByteArray(...)` con detección TIFF del upstream.
@@ -24,7 +24,7 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
      - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`, `TermuxSharedProperties.java`: lista de sesiones con estado/acción, teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`) y soporte de `extra-keys-shell`.
      - Recursos de la app: `activity_termux.xml` (drawer, overlay `native_home_overlay`, botones), iconos `ic_dashboard/ic_update/ic_commands`, colores/estilos/temas y cadenas del dashboard.
      - `app/build.gradle`: `versionCode 1002`, `versionName "0.118.3"`.
-     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 24 en `terminal-view`.
+     - `terminal-emulator/src/test`: `KittyGraphicsTest` ampliado (splits/bulk), `KittyPlacementLayerTest`, `DecSetTest`; la suite suma 229 tests en `terminal-emulator` y 26 en `terminal-view`.
 3. **CI opcional (parche `0003-ci-official-kitty-build.patch`)**: añade la rama `ime-opencode-official-kitty` al CI y el draft release `ime-opencode-1002-official-kitty-test`. Los scripts opcionales del dashboard de shell viven fuera del APK, en `extras/termux-home/`.
 4. **Adjuntos de imágenes desde el portapapeles (parche `0004-termux-ime-image-attachments.patch`)**:
    - `Api25ImageContent.java`: wrapper API 25+ de `InputConnection` que declara `EditorInfo.contentMimeTypes` y atiende `commitContent(InputContentInfo, flags, opts)`; pide/libera el permiso temporal de lectura.
@@ -38,6 +38,10 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
    - `ImeImageAttachment.java`: reglas de compatibilidad (imágenes, PDF, SVG y vídeo solo con `rich_media`), saneado de nombres temporales y predicción combinada de chips `[Image N]`/`[PDF N]`/`[Video N]`/`[SVG: nombre]`.
    - `TerminalView.java`: adjunta primero los compatibles en lotes y después inserta las rutas reales como texto visible una por línea (con espera entre inserciones para que OpenCode procese cada pegado); muestra toast y omite los archivos sin ruta real. `ImeImageAttachmentTest.java` añade tests de clasificación, saneado y chips mixtos.
    - `strings.xml`: textos `action_attach_files`, `msg_attach_files_unavailable`, `msg_attach_files_no_picker`.
+6. **Detección de prompt independiente del agente (parche `0006-termux-ime-agent-prompt-shape.patch`)**:
+   - `ImePromptText.java`: `isBoxDrawingChar()`, `findPromptBorderPrefix()`, `isPromptFooterRow()`, `isPromptBottomBorderRow()` e `isPromptShapeAt()`. La forma del prompt se valida por indentación, glifo de borde y contenido en columna 5, o por el borde inferior (`╹▀▀…`/`┃▀▀…`), sin exigir las cadenas `Build`/`esc`.
+   - `TerminalView.java`: `promptBorderPrefix()` y `promptShapeAt()` delegan en esos helpers; se elimina `footerLooksLikePrompt`, por lo que `findPromptLastTextRow`, el reset tras enviar y el resync al cambiar de pestaña funcionan con Build, Plan, Jailbreak, Shell y agentes personalizados.
+   - `ImePromptTextTest.java`: pruebas de footer/borde para agentes distintos y rechazo de filas de transcripción o popup.
 
 ## Flujo general
 
@@ -153,6 +157,7 @@ Clase pura (sin dependencias de Android) para poder testearla en JVM:
   - `expandDeletionOverPastedTokens`: expande un rango de borrado que toca un token para eliminarlo entero;
   - `deletionUnitCount`: cuenta cada token como una sola operación de DEL;
   - `previousCursorOffset` / `nextCursorOffset`: replican el salto atómico de OpenCode (izquierda desde el final de un token salta antes del token y del grafema previo; derecha desde ahí salta tras el token).
+- `findPromptBorderPrefix`, `isPromptFooterRow`, `isPromptBottomBorderRow`, `isPromptShapeAt`: detectan el cuadro de prompt por geometría (prefijo con carácter box-drawing, footer con contenido desde columna 5 y borde inferior con `▀`/`▄` aunque la esquina sea `╹`), sin depender del nombre del agente.
 - `isPromptPlaceholderLine(line)`: reconoce los textos placeholder de OpenCode (`Ask anything… "…"`, `Run a command… "…"`, y la variante antigua `Ask anything, / for commands, @ for context…`). El chequeo de estilo/color se hace en `TerminalView`.
 
 ## 4. Geometría y detección del prompt en pantalla
@@ -161,9 +166,8 @@ OpenCode dibuja una caja con borde izquierdo y footer. El código asume la geome
 
 - `startCol = 5`, ancho útil = `columns - 9`.
 - `renderedPromptRow(row)` = `getScreenRowText(row).substring(5)` sin espacios finales.
-- `promptBorderPrefix(rows, lastTextRow)`: busca el prefijo de borde en el footer (`lastTextRow + 2`) y comprueba que la fila de texto lo comparte.
-- `footerLooksLikePrompt`: el footer contiene `Build` o `esc `.
-- `promptShapeAt(rows, lastTextRow)`: valida con footer o con el borde inferior (`lastTextRow + 3`, buscando `▀`/`▄`).
+- `promptBorderPrefix(rows, lastTextRow)`: busca el prefijo de borde en el footer (`lastTextRow + 2`), exige que el primer carácter no espacio sea de dibujo de caja y comprueba que la fila de texto lo comparte.
+- `promptShapeAt(rows, lastTextRow)`: validación estructural y agnóstica del agente; acepta cualquier footer de prompt con contenido desde la columna 5 (Build, Plan, Jailbreak, Shell, agentes personalizados) o el borde inferior (`lastTextRow + 3`, con esquina `╹`/`┃` y `▀`/`▄`). Se eliminó el requisito `Build`/`esc` que rompía los demás agentes.
 - `findPromptLastTextRow(rows)`: prueba primero `rows.length - 1 - mPromptRowFromBottom` (por defecto 6) y, si falla, escanea de abajo hacia arriba y reaprende el offset.
 - `promptNormalBackgroundRgb(rows, lastTextRow)`: color de fondo dominante de la fila footer (moda de los `columns` píxeles de fondo), usado por la detección de placeholder.
 - `findPromptCaretCell(rows, lastTextRow)`: devuelve directamente la celda del **cursor real del emulador** (`mEmulator.getCursorRow()`/`getCursorCol()`), validando que esté dentro de la caja del prompt. Antes se buscaba por contraste de fondo, pero el token compacto de OpenCode se pinta con fondo naranja de advertencia y se confundía con el bloque de cursor, arrastrando el espejo al inicio del token; leer el cursor del emulador es exacto para cualquier estilo.

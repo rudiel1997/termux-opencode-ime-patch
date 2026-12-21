@@ -81,12 +81,14 @@ git add -A && git commit -m "feat: IME/Gboard, dashboard and Kitty layer on offi
 # opcional CI:
 git apply /ruta/a/termux-opencode-ime-patch/patches/0003-ci-official-kitty-build.patch
 
-# adjuntos de imágenes y selector de archivos (opcional, encima de 0002):
+# adjuntos de imágenes, selector de archivos y detección de prompt (opcional, encima de 0002):
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0004-termux-ime-image-attachments.patch
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0004-termux-ime-image-attachments.patch
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0005-termux-ime-file-attachments.patch
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0005-termux-ime-file-attachments.patch
-git add -A && git commit -m "feat(ime): attach clipboard images and picked files"
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0006-termux-ime-agent-prompt-shape.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0006-termux-ime-agent-prompt-shape.patch
+git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt"
 ```
 
 Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
@@ -155,7 +157,7 @@ Conserva íntegras las piezas del espejo IME:
 - `inputCodePoint()`: `originalCodePoint` y limpieza del espejo con `Ctrl+C`.
 - `onDetachedFromWindow()`: `removeCallbacks(mImeRestartRunnable)` y `mTextInputConnection.deactivate()`.
 
-`ImePromptText.java` y `ImePromptTextTest.java` son archivos nuevos completos (15 tests). Piezas clave si cambia OpenCode:
+`ImePromptText.java` y `ImePromptTextTest.java` son archivos nuevos completos (17 tests). Piezas clave si cambia OpenCode:
 
 - `wrap()` con oportunidades de corte tras espacios y puntuación (`[ ] ( ) { } - . , : ; ! ? / \` y variantes Unicode comunes), sin romper símbolos como `_ = @ ~ + * & % $ # ^ | < > ' "`.
 - `isCompactPasteText()`/`mirrorPasteText()`, `findPastedTokens()`, `pastedTokenContainingOffset()`, `pastedTokenEndingAt()`, `pastedTokenBeforeCursor()`, `expandDeletionOverPastedTokens()`, `deletionUnitCount()`, `previousCursorOffset()`, `nextCursorOffset()`.
@@ -178,6 +180,12 @@ Conserva íntegras las piezas del espejo IME:
 - `TerminalView.java`: `attachFilesFromPicker()`, lectura de `experimental.rich_media` en `cli.json`, cola de lotes compatibles y cola de rutas visibles por línea con espera entre pegos; `injectCompatibleAttachmentPaths()` e `injectPlainPath()`; no romper el espejo ni el pegado normal.
 - `ImeImageAttachmentTest.java`: ampliado a 9 tests (clasificación de selector, saneado y chips mixtos).
 
+### Detección de prompt para cualquier agente (`parche 0006`)
+
+- `ImePromptText.java`: `isBoxDrawingChar()`, `findPromptBorderPrefix()`, `isPromptFooterRow()`, `isPromptBottomBorderRow()` e `isPromptShapeAt()`; no volver a introducir comparaciones fijas con `Build`/`esc` en el footer.
+- `TerminalView.java`: `promptBorderPrefix()` y `promptShapeAt()` delegan en `ImePromptText`; cualquier agente (Build, Plan, Jailbreak, Shell, personalizado) mantiene el reset tras enviar y el resync al cambiar de pestaña.
+- `ImePromptTextTest.java`: tests de footer/borde para agentes distintos, fallback `╹▀▀…` y rechazo de popup/transcripción.
+
 ### `TerminalBuffer`, `TerminalBitmap` y TIFF
 
 - Conserva `getScreenRowText(int externalRow)` (lectura de fila visible recortando espacios finales) para el espejo IME.
@@ -196,7 +204,7 @@ Conserva íntegras las piezas del espejo IME:
 ### Tests y CI
 
 - `terminal-emulator/src/test`: `KittyGraphicsTest` (protocolo + splits + bulk), `KittyPlacementLayerTest` (anclaje/scroll/borrado/clear), `DecSetTest` (2026 reset, timeout, DECRQM), más el resto de la suite oficial. Referencia actual: **229 tests** en `terminal-emulator`.
-- `terminal-view/src/test`: `ImePromptTextTest` (15 tests) e `ImeImageAttachmentTest` (9 tests), **24 tests** en total.
+- `terminal-view/src/test`: `ImePromptTextTest` (17 tests) e `ImeImageAttachmentTest` (9 tests), **26 tests** en total.
 - Workflows: rama `ime-opencode-official-kitty`, draft `ime-opencode-1002-official-kitty-test`; si cambia el nombre de rama o `versionCode`, actualiza `debug_build.yml`, `run_tests.yml` y `scripts/verify-apk.sh`.
 - Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`, SHA-256 `b6da0148…48ee5e1`).
 
@@ -232,12 +240,12 @@ bash scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk 1002
 
 Debe comprobar `com.termux`, `versionCode 1002`, `arm64-v8a`, firma v1+v2 con el certificado testkey, y presencia en DEX de:
 
-- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`;
+- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `openDashboardSession`;
 - Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`;
 - Adjuntos de imágenes: `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`;
 - Selector de archivos: `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`.
 
-Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk` (o nombre equivalente), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (o nombre equivalente), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
 
 ## 7. Instalación y prueba real
 
@@ -247,7 +255,7 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-attach-file
    adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
-   sha256sum /sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk
+   sha256sum /sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk
    ```
 3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
    - primer arranque con `show_native_home=false`, overlay nativo, drawer, actualizar y comandos;
@@ -283,9 +291,14 @@ git diff <commit-antes-de-imagenes>..<commit-antes-de-selector> -- \
   > patches/0004-termux-ime-image-attachments.patch
 
 # 0005: selector de archivos y rutas reales (encima de 0004)
-git diff <commit-antes-de-selector>..HEAD -- \
+git diff <commit-antes-de-selector>..<commit-antes-de-0006> -- \
   app terminal-emulator terminal-view termux-shared \
   > patches/0005-termux-ime-file-attachments.patch
+
+# 0006: detección de prompt independiente del agente (encima de 0005)
+git diff <commit-antes-de-0006>..HEAD -- \
+  app terminal-emulator terminal-view termux-shared \
+  > patches/0006-termux-ime-agent-prompt-shape.patch
 ```
 
-Comprueba en un checkout limpio que los cinco aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
+Comprueba en un checkout limpio que los seis aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.

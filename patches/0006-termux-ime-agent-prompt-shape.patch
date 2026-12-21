@@ -1,0 +1,243 @@
+diff --git a/terminal-view/src/main/java/com/termux/view/ImePromptText.java b/terminal-view/src/main/java/com/termux/view/ImePromptText.java
+index 61f2dedb..a1a6b691 100644
+--- a/terminal-view/src/main/java/com/termux/view/ImePromptText.java
++++ b/terminal-view/src/main/java/com/termux/view/ImePromptText.java
+@@ -543,6 +543,91 @@ public final class ImePromptText {
+         return cursorRow >= top;
+     }
+ 
++    /** True for Unicode box-drawing characters used for OpenCode's prompt borders. */
++    public static boolean isBoxDrawingChar(char c) {
++        return c >= '\u2500' && c <= '\u257F';
++    }
++
++    /**
++     * Find the left-border prefix shared by a prompt text row and the footer row two
++     * rows below it (e.g. {@code "  ┃"}). The first non-space glyph must be a box-drawing
++     * character so ordinary transcript lines cannot masquerade as a prompt box.
++     */
++    public static String findPromptBorderPrefix(String[] rows, int lastTextRow) {
++        if (rows == null || lastTextRow < 0 || lastTextRow >= rows.length) return null;
++        int footerRow = lastTextRow + 2;
++        if (footerRow < 0 || footerRow >= rows.length) return null;
++        String footer = rows[footerRow];
++        String boxRow = rows[lastTextRow];
++        if (footer == null || boxRow == null) return null;
++        int mark = -1;
++        for (int i = 0; i < Math.min(5, footer.length()); i++) {
++            if (footer.charAt(i) != ' ') {
++                mark = i;
++                break;
++            }
++        }
++        if (mark < 0 || !isBoxDrawingChar(footer.charAt(mark))) return null;
++        String prefix = footer.substring(0, mark + 1);
++        if (boxRow.length() < prefix.length() || !boxRow.startsWith(prefix)) return null;
++        return prefix;
++    }
++
++    /**
++     * True when a rendered row is OpenCode's prompt footer bar: the row inside the
++     * prompt box under the text area that shows the active agent/model, for example
++     * {@code "┃  Build auto · ..."} or {@code "┃  Jailbreak auto · ..."}. Agent labels
++     * are user-configurable, so validate the prompt-box indentation and content at
++     * column 5 instead of matching any specific agent name.
++     */
++    public static boolean isPromptFooterRow(String row, String borderPrefix) {
++        if (!isPromptBoxRow(row, borderPrefix)) return false;
++        int contentStart = Math.max(5, borderPrefix.length());
++        for (int i = contentStart; i < row.length(); i++) {
++            if (row.charAt(i) != ' ') return true;
++        }
++        return false;
++    }
++
++    /**
++     * True when {@code border} is the thick bottom border row under the prompt box.
++     * OpenCode draws the bottom-left corner with a different glyph (e.g. {@code ╹})
++     * than the vertical border ({@code ┃}), so compare indentation, border column and
++     * horizontal block glyph instead of requiring the border row to start with the
++     * vertical prefix.
++     */
++    public static boolean isPromptBottomBorderRow(String border, String borderPrefix) {
++        if (border == null || borderPrefix == null || borderPrefix.isEmpty()) return false;
++        int borderCol = borderPrefix.length() - 1;
++        if (borderCol < 0 || border.length() <= borderCol + 2) return false;
++        for (int c = 0; c < borderCol; c++) {
++            if (border.charAt(c) != borderPrefix.charAt(c)) return false;
++        }
++        if (!isBoxDrawingChar(border.charAt(borderCol))) return false;
++        for (int c = borderCol; c < border.length(); c++) {
++            char ch = border.charAt(c);
++            if (ch == '\u2580' || ch == '\u2584') return true;
++        }
++        return false;
++    }
++
++    /**
++     * Text-only validation of a candidate prompt-box last text row using OpenCode's
++     * geometry: the last prompt text row shares the left border with the footer row
++     * two rows below, followed by a non-empty agent/model footer and/or the thick
++     * bottom border row. This keeps prompt detection working for every agent label
++     * (Build, Plan, Jailbreak, custom) and for idle sessions without {@code esc} hints.
++     */
++    public static boolean isPromptShapeAt(String[] rows, int lastTextRow) {
++        String prefix = findPromptBorderPrefix(rows, lastTextRow);
++        if (prefix == null) return false;
++        int footerRow = lastTextRow + 2;
++        if (isPromptFooterRow(rows[footerRow], prefix)) return true;
++        int borderRow = lastTextRow + 3;
++        return borderRow >= 0 && borderRow < rows.length
++            && isPromptBottomBorderRow(rows[borderRow], prefix);
++    }
++
+     /**
+      * Criterion OpenCode uses for compact pastes: trimmed text with 3+ logical lines or
+      * more than 150 UTF-16 characters.
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+index 97f979bb..7bd3b1be 100644
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -1330,22 +1330,7 @@ public final class TerminalView extends View {
+              * Returns null when the prompt box is not drawn at that row.
+              */
+             private String promptBorderPrefix(String[] rows, int lastTextRow) {
+-                int footerRow = lastTextRow + 2;
+-                if (lastTextRow < 0 || lastTextRow >= rows.length
+-                        || footerRow < 0 || footerRow >= rows.length) return null;
+-                String footer = rows[footerRow];
+-                int mark = -1;
+-                for (int i = 0; i < Math.min(5, footer.length()); i++) {
+-                    if (footer.charAt(i) != ' ') {
+-                        mark = i;
+-                        break;
+-                    }
+-                }
+-                if (mark < 0) return null;
+-                String prefix = footer.substring(0, mark + 1);
+-                String boxRow = rows[lastTextRow];
+-                if (boxRow.length() < prefix.length() || !boxRow.startsWith(prefix)) return null;
+-                return prefix;
++                return ImePromptText.findPromptBorderPrefix(rows, lastTextRow);
+             }
+ 
+             /**
+@@ -1365,29 +1350,13 @@ public final class TerminalView extends View {
+                 return promptBorderPrefix(rows, lastTextRow) != null;
+             }
+ 
+-            private boolean footerLooksLikePrompt(String footer) {
+-                return footer != null && (footer.contains("Build") || footer.contains("esc "));
+-            }
+-
+             /**
+-             * Validate a candidate prompt-box last text row using the footer text (legacy hint)
+-             * and/or the rendered bottom border row (last + 3), so an English text change or a
+-             * different OpenCode footer does not disable prompt detection.
++             * Validate a candidate prompt-box last text row. Detection is structural and
++             * therefore agent-agnostic: it accepts any footer label (Build, Plan, Jailbreak,
++             * custom) and the rendered bottom border row, instead of matching "Build"/"esc".
+              */
+             private boolean promptShapeAt(String[] rows, int lastTextRow) {
+-                String prefix = promptBorderPrefix(rows, lastTextRow);
+-                if (prefix == null) return false;
+-                int footerRow = lastTextRow + 2;
+-                if (footerRow < rows.length && footerLooksLikePrompt(rows[footerRow])) return true;
+-                int borderRow = lastTextRow + 3;
+-                if (borderRow >= 0 && borderRow < rows.length) {
+-                    String border = rows[borderRow];
+-                    if (border.startsWith(prefix) && border.length() > prefix.length() + 2
+-                            && (border.indexOf('\u2580') >= 0 || border.indexOf('\u2584') >= 0)) {
+-                        return true;
+-                    }
+-                }
+-                return false;
++                return ImePromptText.isPromptShapeAt(rows, lastTextRow);
+             }
+ 
+             /**
+diff --git a/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java b/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
+index b3734f3b..8865255d 100644
+--- a/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
++++ b/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
+@@ -252,6 +252,80 @@ public class ImePromptTextTest {
+         Assert.assertFalse(ImePromptText.isCursorInPromptBox(rows, -1, prefix, 22, 5));
+     }
+ 
++    @Test
++    public void promptFooterAndBottomBorderAreRecognizedForAnyAgent() {
++        Assert.assertTrue(ImePromptText.isPromptFooterRow(
++            "  ┃  Build auto · Big Pickle OpenCode", "  ┃"));
++        Assert.assertTrue(ImePromptText.isPromptFooterRow(
++            "  ┃  Jailbreak auto · Big Pickle OpenCode", "  ┃"));
++        Assert.assertTrue(ImePromptText.isPromptFooterRow("  ┃  Plan · model", "  ┃"));
++        Assert.assertTrue(ImePromptText.isPromptFooterRow("  ┃  Shell", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptFooterRow("  ┃ /usage          View usage", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptFooterRow("  ┃", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptFooterRow("  Build auto · model", "  ┃"));
++
++        Assert.assertTrue(ImePromptText.isPromptBottomBorderRow("  ╹▀▀▀▀▀▀▀▀▀▀", "  ┃"));
++        Assert.assertTrue(ImePromptText.isPromptBottomBorderRow("  ┃▀▀▀▀▀▀", "  ┃"));
++        Assert.assertTrue(ImePromptText.isPromptBottomBorderRow("  ╹▄▄▄▄", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptBottomBorderRow("  ╹──────────", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptBottomBorderRow("   ▀▀▀▀▀▀", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptBottomBorderRow("  ╹", "  ┃"));
++        Assert.assertFalse(ImePromptText.isPromptBottomBorderRow(null, "  ┃"));
++    }
++
++    @Test
++    public void promptShapeDoesNotDependOnBuildLabelOrRunningHint() {
++        String[] rows = new String[29];
++        for (int i = 0; i < rows.length; i++) rows[i] = "";
++        rows[21] = "  ┃";
++        rows[22] = "  ┃"; // last prompt text row while empty
++        rows[23] = "  ┃";
++        rows[25] = "  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀";
++        rows[24] = "  ┃  Build auto · Big Pickle OpenCode";
++        Assert.assertEquals("  ┃", ImePromptText.findPromptBorderPrefix(rows, 22));
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++
++        // Idle Jailbreak/Plan/custom agents have no "Build" and no "esc " hint.
++        rows[24] = "  ┃  Jailbreak auto · Big Pickle OpenCode";
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++        rows[24] = "  ┃  Plan · big-pickle";
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++        rows[24] = "  ┃  MyCustomAgentWithoutBuild";
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++        rows[22] = "  ┃  hola";
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++
++        // Empty footer row still validates via the fixed thick bottom border check.
++        rows[22] = "  ┃";
++        rows[24] = "  ┃";
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++        rows[25] = "";
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(rows, 22));
++
++        // A popup line indented at column 4 is not a prompt footer.
++        rows[24] = "  ┃ /usage          View usage";
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(rows, 22));
++        rows[24] = "  ┃  100% context left";
++        Assert.assertTrue(ImePromptText.isPromptShapeAt(rows, 22));
++
++        // Ordinary transcript text cannot masquerade as prompt border/footer.
++        String[] transcript = new String[29];
++        for (int i = 0; i < transcript.length; i++) transcript[i] = "";
++        transcript[22] = "Build something";
++        transcript[24] = "Build something";
++        Assert.assertNull(ImePromptText.findPromptBorderPrefix(transcript, 22));
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(transcript, 22));
++        transcript[22] = "  ┃  hola";
++        transcript[24] = "Build something";
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(transcript, 22));
++
++        // Bounds / missing rows.
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(rows, -1));
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(rows, rows.length - 1));
++        Assert.assertFalse(ImePromptText.isPromptShapeAt(null, 22));
++        Assert.assertNull(ImePromptText.findPromptBorderPrefix(null, 22));
++    }
++
+     private static String padTo(String s, int width) {
+         StringBuilder sb = new StringBuilder(s);
+         while (sb.length() < width) sb.append(' ');

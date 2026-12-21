@@ -4,9 +4,10 @@
 
 - Repo de trabajo privado: `rudiel1997/termux-sixel-arm64` (público de documentación/parches: `rudiel1997/termux-opencode-ime-patch`).
 - Rama activa: `ime-opencode-official-kitty`.
-- Commit de referencia: `9abc29c0ba5f23971a1c36abc80737b042d28513` (`feat(ime): attach picked files from context menu`).
+- Commit de referencia: `026474dcde5ec13e437d47f1a02d2a374a7aa857` (`fix(ime): detect OpenCode prompt shape for any agent`).
 - Tags de referencia:
-  - `good/ime-kitty-official-1002-9abc29c0` → `9abc29c0` (esta línea, renderer oficial + PR `#5238` + IME/Gboard/dashboard + adjuntos de imágenes + selector de archivos).
+  - `good/ime-kitty-official-1002-026474dc` → `026474dc` (esta línea; añade detección de prompt independiente del agente sobre `9abc29c0`).
+  - `good/ime-kitty-official-1002-9abc29c0` → `9abc29c0` (referencia previa, preservada; renderer oficial + PR `#5238` + IME/Gboard/dashboard + adjuntos de imágenes + selector de archivos).
   - `good/ime-kitty-official-1002-c3a1f18` → `c3a1f18f` (referencia previa con adjuntos de imágenes por portapapeles, preservada).
   - `good/ime-kitty-official-1002-714e216` → `714e216f` (referencia base previa a adjuntos, preservada).
   - `good/ime-kitty-launcher-1002-2522c98` → `2522c986` (línea histórica preservada con renderer portado de Termux Launcher; no es dependencia de esta línea).
@@ -23,34 +24,36 @@
   - `205ad97f` aplica modificadores Ctrl/Alt de teclas extra al texto del IME; `f74de286`, `10013b14`, `75b4c8be` y `d537fc6b` corrigen el feedback visual de teclas extra (tinte de fondo, sin remanente azul, flash de 50 ms).
   - `c3a1f18f` adjuntos de imágenes desde el portapapeles Android/Gboard mediante archivo temporal y pegado de rutas locales de OpenCode.
   - `9abc29c0` opción «Adjuntar archivos…» en el menú More: selector nativo múltiple, copia temporal de compatibles ≤20 MB, rutas reales Android para incompatibles o >20 MB y espejo de chips PDF/Video/SVG.
-- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `9abc29c0`):
+  - `026474dc` detección estructural del prompt para cualquier agente: valida borde/footer/indentación en `ImePromptText` en lugar de buscar `Build`/`esc`, corrigiendo el reset tras enviar y el cambio de pestaña con Jailbreak, Plan, Shell o agentes personalizados.
+- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `026474dc`):
   - `patches/0001-termux-kitty-graphics-pr5238.patch` (6 archivos, +3440/−45): base Kitty del PR `#5238`.
   - `patches/0002-termux-ime-dashboard-official.patch` (37 archivos, +5285/−52): capas propias de renderizado/rendimiento, IME/Gboard, correcciones de teclas extra y dashboard.
   - `patches/0003-ci-official-kitty-build.patch` (2 archivos, +27/−0): workflows `debug_build.yml` y `run_tests.yml`.
   - `patches/0004-termux-ime-image-attachments.patch` (7 archivos, +778/−11): `Api25ImageContent`, `ImagePasteBridge`, `ImeImageAttachment`, enganche en `TerminalView`/clientes de pegado y `ImeImageAttachmentTest`.
   - `patches/0005-termux-ime-file-attachments.patch` (7 archivos, +895/−48): selector `ACTION_OPEN_DOCUMENT`, `AndroidFilePathResolver`, ampliación de `ImagePasteBridge`/`ImeImageAttachment`/`TerminalView`, textos y tests.
+  - `patches/0006-termux-ime-agent-prompt-shape.patch` (3 archivos, +164/−36): helpers geométricos en `ImePromptText`, delegación en `TerminalView` y tests para agentes distintos de Build.
 - Scripts opcionales de dashboard de shell: `extras/termux-home/`.
 
 ## APK de referencia
 
 | Campo | Valor |
 |---|---|
-| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-attach-files-wip-arm64.apk` |
-| SHA-256 | `4f9d3f01e4ccb9b1cf802e2645e9f9eb1e3dd548c274d7c33acc3c0cc2341a81` |
-| Tamaño | `38,574,782` bytes |
+| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` |
+| SHA-256 | `00c0fd25d8cde880bed3ca69268a4c51c5b2e85a4a04b121e19408eabaee779d` |
+| Tamaño | `38,575,029` bytes |
 | package | `com.termux` |
 | versionCode | `1002` |
-| versionName | `0.118.3+attach-files-wip` |
+| versionName | `0.118.3+agent-prompt-wip` |
 | ABI | `arm64-v8a` (única en `lib/`) |
 | Firma | v1+v2 verificada (certificado testkey; empaquetado debug de Termux) |
 | Certificado SHA-256 | `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Firma | testkey pública de Termux (`testkey_untrusted.jks`) |
-| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker` presentes |
+| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`, `findPromptBorderPrefix`, `isPromptShapeAt` presentes |
 | Actividad de inicio | `com.termux.app.TermuxActivity` (sin Termux Launcher) |
 | Draft release de prueba | no usado en esta build local (el run de CI histórico es de `714e216f`) |
-| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-attach-files-wip-arm64.apk` |
+| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` |
 
-La APK anterior validada `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
+La APK previamente validada `termux-ime-opencode-1002-attach-files-wip-arm64.apk` (hash `4f9d3f01…1a81`), `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
 
 Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y `backups/termux-ime-opencode-1002-GOOD-2522c98-arm64.apk`, SHA-256 `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3`.
 
@@ -59,11 +62,11 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 ## Tests y CI
 
 - Local (Termux):
-  - `:terminal-view:testDebugUnitTest`: **24 tests** (`ImePromptTextTest` 15 + `ImeImageAttachmentTest` 9), 0 fallos.
+  - `:terminal-view:testDebugUnitTest`: **26 tests** (`ImePromptTextTest` 17 + `ImeImageAttachmentTest` 9), 0 fallos.
   - `:terminal-emulator:testDebugUnitTest`: **229 tests** (`KittyGraphicsTest`, `KittyPlacementLayerTest`, `DecSetTest` y suite oficial), 0 fallos.
-  - Total local: **253 tests, 0 fallos**.
+  - Total local: **255 tests, 0 fallos**.
   - `:app:compileDebugJavaWithJavac` correcto con `-Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2`; la suite `:app:testDebugUnitTest` no corre en Termux/arm64 por el `aapt2` Linux x86_64.
-- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f` y `9abc29c0` aún no tienen run de CI propio):
+- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f`, `9abc29c0` y `026474dc` aún no tienen run de CI propio):
   - Build push (`ime-opencode-official-kitty`): run `50519908403` — success (`apt-android-7` y `apt-android-5`).
   - Unit tests push: run `50519908367` — success (incluye `:app:testDebugUnitTest`).
 - Cobertura nueva relevante:
@@ -71,6 +74,7 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
   - `KittyPlacementLayerTest`: anclaje a fila al hacer scroll, borrado y limpieza de placements.
   - `DecSetTest`: `?2026h/l`, `DECRQM ?2026$p`, timeout y reset.
   - `ImeImageAttachmentTest`: MIME aceptados y alias, extensión por magic bytes PNG/JPEG/GIF/WebP/AVIF, fallback a MIME declarado, clasificación de archivos del selector (imágenes/PDF/SVG/vídeo con `rich_media`), saneado de nombres temporales, numeración independiente de chips `[Image N]`/`[PDF N]`/`[Video N]` y etiquetas `[SVG: nombre]`.
+  - `ImePromptTextTest`: añade 2 tests de forma de prompt/footer/borde para Build, Plan, Jailbreak, Shell, agentes personalizados, popup y transcripción; total 17 tests en la clase.
 
 ## Dispositivo de pruebas
 
@@ -123,6 +127,14 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - El modelo activo (DeepSeek V4.1 Flash) no acepta entrada PDF y OpenCode mostró `ERROR: Cannot read "User_guide.pdf" (this model does not support pdf input)`. El archivo sí quedó accesible en la ruta temporal y su texto se pudo extraer por Python/pypdf (primera página: «Welcome Guide | PFD tools for productive people | www.ilovepdf.com»). Hace falta un modelo con modalidad PDF para enviarlo como adjunto al modelo.
 - Pendiente de probar en dispositivo: archivos incompatibles (p. ej. `.docx`/`.zip`) y >20 MB usando ruta real Android, selección mixta, multiselección, vídeo/SVG y proveedores en nube sin ruta (deben avisar y omitirse).
 
+### Detección de prompt para cualquier agente y scripts del dashboard (`026474dc`)
+
+- **Tests JVM:** `ImePromptTextTest` cubre footer/borde para Build, Plan, Jailbreak, Shell y agentes personalizados, footer aún vacío con fallback `╹▀▀…`, popup, transcripción y límites; `:terminal-view` 26/26.
+- **Fallo corregido:** el detector anterior exigía `Build` o `esc ` en el footer. Con Jailbreak/Plan u otro agente el prompt se consideraba oculto: no se limpiaba el espejo al enviar y al cambiar de pestaña con el mismo agente quedaba el texto de la sesión anterior. La validación estructural elimina esa dependencia.
+- **Scripts del dashboard (`extras/termux-home/`):**
+  - `termux-home.sh` cachea batería/IP con lock `status.refresh.lock`, un solo refresco y `TERMUX_HOME_STATUS_TIMEOUT=30` (evita 4 llamadas duplicadas y `Connection refused` de Termux:API); prueba aislada 30/30 y refresco real en 3 s (`battery=37`, `ip=192.168.1.68`).
+  - El prompt `PS1` envuelve las secuencias ANSI en `\[...\]`; prueba en PTY: antes de la corrección al pulsar ↑/↓ quedaban restos del borrador anterior, después Readline redibuja desde la columna del prompt y reemplaza la línea limpiamente.
+
 ## Logs de diagnóstico
 
 - `terminal_view_key_logging_enabled` ausente/false por defecto.
@@ -135,7 +147,7 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - **Capa de placements:** asume que OpenTUI coloca con `i`, `c` y `r` explícitos; los placements sin esa rejilla caen al camino de celdas del PR. `X`/`Y` subcelda y `U` placeholders Unicode no están soportados (se ignoran como en el PR). El hold `DECSET 2026` tiene timeout de 150 ms para no congelar la pantalla si el cliente no resetea.
 - **Caché de imágenes:** la huella de contenido es FNV muestreada (32×128 bytes) + longitud/dimensiones; colisión prácticamente despreciable para fotos, pero si se manipulara maliciosamente podría reutilizar un bitmap equivocado. Límite 12 entradas / 32 MiB; `mKittyImages` 32 imágenes / 32 MiB. Los workers son daemon (1–2 hilos) y las decodificaciones pendientes se invalidan con `clear()`.
 - **Caché de filas:** solo API ≥ 29 con canvas hardware (`RenderNode`); en versiones anteriores usa el render directo oficial. Las filas con celdas Sixel/iTerm (`mHasTerminalBitmap`) se regraban cada frame.
-- **Geometría del prompt IME:** asume `startCol=5`, ancho `columns-9`, footer `last+2`, borde `last+3`. Revisar si OpenCode cambia la UI.
+- **Geometría del prompt IME:** asume `startCol=5`, ancho `columns-9`, footer `last+2`, borde `last+3`. La forma se detecta por prefijo box-drawing, footer con contenido desde columna 5 o borde inferior `▀`/`▄` (cualquier agente); revisar si OpenCode cambia la UI.
 - **Word wrap y pegado compacto:** replican el comportamiento actual de OpenCode 2.x (`[Pasted ~N lines] `, `prompt.paste=compact`, extmark atómico, expansión al repetir pegado/toque). Actualizar `ImePromptText`/`TerminalInputConnection` si OpenCode cambia token o segmentación Unicode.
 - **Reconstrucción multilínea:** heurística; se rechaza cuando el prompt toca el borde superior o el contenido es ambiguo, prefiriendo resync/reset.
 - **Placeholder en inglés:** actualizar `ImePromptText.isPromptPlaceholderLine` si se localiza o cambia.
