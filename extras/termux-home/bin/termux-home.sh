@@ -25,24 +25,26 @@ _th_color() {
     fi
 }
 
-# Catppuccin Mocha (aproximación 256 colores): acentos pastel sobre fondo oscuro.
+# Tokyo Night (aproximación 256 colores) con layout retro de barras.
 _th_reset=$(_th_color '\033[0m')
 _th_bold=$(_th_color '\033[1m')
-_th_text=$(_th_color '\033[38;5;189m')
-_th_subtext=$(_th_color '\033[38;5;250m')
-_th_dim=$(_th_color '\033[38;5;243m')
-_th_border=$(_th_color '\033[38;5;240m')
+_th_text=$(_th_color '\033[38;5;153m')
+_th_subtext=$(_th_color '\033[38;5;153m')
+_th_muted=$(_th_color '\033[38;5;103m')
+_th_dim=$(_th_color '\033[38;5;60m')
+_th_border=$(_th_color '\033[38;5;60m')
+_th_bar_bg=$(_th_color '\033[38;5;237m')
 _th_cyan=$(_th_color '\033[38;5;117m')
-_th_green=$(_th_color '\033[38;5;151m')
-_th_yellow=$(_th_color '\033[38;5;223m')
-_th_red=$(_th_color '\033[38;5;211m')
+_th_green=$(_th_color '\033[38;5;149m')
+_th_yellow=$(_th_color '\033[38;5;179m')
+_th_red=$(_th_color '\033[38;5;210m')
 _th_blue=$(_th_color '\033[38;5;111m')
-_th_orange=$(_th_color '\033[38;5;216m')
-_th_magenta=$(_th_color '\033[38;5;218m')
-_th_mauve=$(_th_color '\033[38;5;183m')
-_th_teal=$(_th_color '\033[38;5;152m')
-_th_white=$(_th_color '\033[1;38;5;189m')
-_th_lightblue=$(_th_color '\033[38;5;152m')
+_th_orange=$(_th_color '\033[38;5;215m')
+_th_magenta=$(_th_color '\033[38;5;141m')
+_th_mauve=$(_th_color '\033[38;5;141m')
+_th_teal=$(_th_color '\033[38;5;117m')
+_th_white=$(_th_color '\033[1;38;5;153m')
+_th_lightblue=$(_th_color '\033[38;5;111m')
 
 _th_human_size() {
     local bytes="${1:-0}"
@@ -187,18 +189,12 @@ _th_truncate() {
     fi
 }
 
-# Helpers de render del dashboard (borde redondeado, ancho responsive, rejilla de teclas).
+# Helpers de render del dashboard (layout retro con barras, ancho responsive).
 _th_rule() {
-    local n="$1" out
+    local n="$1" ch="${2:-─}" out
     [ "$n" -gt 0 ] || return 0
     printf -v out '%*s' "$n" ''
-    printf '%s' "${out// /─}"
-}
-
-_th_spaces() {
-    local n="$1"
-    [ "$n" -gt 0 ] || return 0
-    printf '%*s' "$n" ''
+    printf '%s' "${out// /$ch}"
 }
 
 _th_term_cols() {
@@ -212,61 +208,64 @@ _th_term_cols() {
     printf '%s' "$cols"
 }
 
-_th_box_row() {
+_th_plain_row() {
     local content="$1" plain_len="$2" inner="$3" pad
     pad=$((inner - plain_len))
     [ "$pad" -lt 0 ] && pad=0
-    printf '%*s%s│%s%s%s%*s%s│%s\n' \
-        "${_TH_DASH_MARGIN:-1}" "" \
+    printf '%*s %s%s%*s\n' "${_TH_DASH_MARGIN:-1}" "" "$content" "$_th_reset" "$pad" ""
+}
+
+_th_double_rule() {
+    local left="$1" right="$2" inner="$3"
+    printf '%*s%s%s%s%s%s\n' "${_TH_DASH_MARGIN:-1}" "" \
+        "$_th_border" "$left" "$(_th_rule "$inner" "═")" "$right" "$_th_reset"
+}
+
+_th_double_row() {
+    local content="$1" plain_len="$2" inner="$3" pad
+    pad=$((inner - plain_len))
+    [ "$pad" -lt 0 ] && pad=0
+    printf '%*s%s║%s%s%s%*s%s║%s\n' "${_TH_DASH_MARGIN:-1}" "" \
         "$_th_border" "$_th_reset" "$content" "$_th_reset" "$pad" "" "$_th_border" "$_th_reset"
 }
 
-_th_box_top() {
+_th_retro_header() {
     local box_w="$1" model="$2" android="$3"
-    local border_len=$((box_w - 2))
-    local title_plain="◆ TERMUX"
-    [ -n "$model" ] && title_plain="$title_plain · $model"
-    local right_plain=""
-    [ -n "$android" ] && right_plain="Android $android"
-    local max_title
-    if [ -n "$right_plain" ]; then
-        max_title=$((border_len - 6 - ${#right_plain} - 4))
-        [ "$max_title" -lt 12 ] && right_plain=""
+    local inner=$((box_w - 2))
+    local model_disp="${model:-?}"
+    local android_plain=""
+    [ -n "$android" ] && android_plain="Android $android"
+    local max_model
+    if [ -n "$android_plain" ]; then
+        max_model=$((inner - 4 - 10 - ${#android_plain} - 1))
+        [ "$max_model" -lt 4 ] && android_plain=""
     fi
-    if [ -n "$right_plain" ]; then
-        max_title=$((border_len - 6 - ${#right_plain} - 4))
+    if [ -z "$android_plain" ]; then
+        max_model=$((inner - 4 - 10 - 1))
+    fi
+    [ "$max_model" -lt 4 ] && max_model=4
+    if [ "${#model_disp}" -gt "$max_model" ]; then
+        model_disp=$(_th_truncate "$model_disp" "$max_model")
+    fi
+    local title_plain="  TERMUX // ${model_disp}"
+    local title_colored="  ${_th_yellow}${_th_bold}TERMUX${_th_reset} ${_th_orange}${_th_bold}//${_th_reset} ${_th_text}${model_disp}${_th_reset}"
+    local spaces
+    if [ -n "$android_plain" ]; then
+        local gap=$((inner - ${#title_plain} - ${#android_plain} - 2))
+        [ "$gap" -lt 1 ] && gap=1
+        printf -v spaces '%*s' "$gap" ''
+        title_colored+="${spaces}${_th_muted}${android_plain}${_th_reset}  "
+        title_plain+="${spaces}${android_plain}  "
     else
-        max_title=$((border_len - 8))
+        title_colored+="  "
+        title_plain+="  "
     fi
-    [ "$max_title" -lt 8 ] && max_title=8
-    if [ "${#title_plain}" -gt "$max_title" ]; then
-        title_plain=$(_th_truncate "$title_plain" "$max_title")
-    fi
-    local dashes rule
-    if [ -n "$right_plain" ]; then
-        dashes=$((border_len - 6 - ${#title_plain} - ${#right_plain}))
-        [ "$dashes" -lt 1 ] && dashes=1
-        rule=$(_th_rule "$dashes")
-        printf '%*s%s╭─%s %s%s%s %s%s%s %s%s%s %s─╮%s\n' \
-            "${_TH_DASH_MARGIN:-1}" "" \
-            "$_th_border" "$_th_reset" \
-            "$_th_mauve$_th_bold" "$title_plain" "$_th_reset" \
-            "$_th_border" "$rule" "$_th_reset" \
-            "$_th_dim" "$right_plain" "$_th_reset" \
-            "$_th_border" "$_th_reset"
-    else
-        dashes=$((border_len - 4 - ${#title_plain}))
-        [ "$dashes" -lt 1 ] && dashes=1
-        rule=$(_th_rule "$dashes")
-        printf '%*s%s╭─%s %s%s%s %s%s%s─╮%s\n' \
-            "${_TH_DASH_MARGIN:-1}" "" \
-            "$_th_border" "$_th_reset" \
-            "$_th_mauve$_th_bold" "$title_plain" "$_th_reset" \
-            "$_th_border" "$rule" "$_th_border" "$_th_reset"
-    fi
+    _th_double_rule "╔" "╗" "$inner"
+    _th_double_row "$title_colored" "${#title_plain}" "$inner"
+    _th_double_rule "╚" "╝" "$inner"
 }
 
-_th_quick_actions() {
+_th_retro_actions() {
     local inner="$1"
     local -a keys=("Enter" "o" "u" "1-5" "e" "l" "r" "s" "q")
     local -a labels=("Terminal" "OpenCode" "Actualizar" "Sesión" "Espacio" "Logs" "Refrescar" "Sesame-root" "Salir")
@@ -277,25 +276,25 @@ _th_quick_actions() {
         for ((c=0; c<ncols; c++)); do col_w[c]=0; done
         for ((i=0; i<n; i++)); do
             c=$((i % ncols))
-            width=$(( ${#keys[$i]} + 1 + ${#labels[$i]} ))
+            width=$(( ${#keys[$i]} + 3 + ${#labels[$i]} ))
             [ "$width" -gt "${col_w[$c]}" ] && col_w[$c]=$width
         done
         for gap in 2 1; do
-            total=2
+            total=0
             for ((c=0; c<ncols; c++)); do
                 total=$((total + col_w[c]))
                 [ "$c" -lt $((ncols - 1)) ] && total=$((total + gap))
             done
-            if [ $((total + 2)) -le "$inner" ]; then
+            if [ "$total" -le $((inner - 1)) ]; then
                 rows=$(( (n + ncols - 1) / ncols ))
                 for ((r=0; r<rows; r++)); do
-                    local line_colored="  " line_plain="  " first=1
+                    local line_colored="" line_plain="" first=1
                     for ((c=0; c<ncols; c++)); do
                         i=$((r * ncols + c))
                         [ "$i" -lt "$n" ] || continue
                         local k="${keys[$i]}" l="${labels[$i]}"
-                        local cell_plain="$k $l"
-                        local cell_colored="${_th_mauve}${_th_bold}${k}${_th_reset} ${_th_text}${l}${_th_reset}"
+                        local cell_plain="[$k] $l"
+                        local cell_colored="${_th_yellow}${_th_bold}[$k]${_th_reset} ${_th_text}${l}${_th_reset}"
                         if [ "$first" = "1" ]; then
                             first=0
                         else
@@ -312,7 +311,7 @@ _th_quick_actions() {
                             line_plain+="$spaces"
                         fi
                     done
-                    _th_box_row "$line_colored" "${#line_plain}" "$inner"
+                    _th_plain_row "$line_colored" "${#line_plain}" "$inner"
                 done
                 return 0
             fi
@@ -334,7 +333,7 @@ termux_dashboard_render() {
         opencode_dot="●"
     else
         opencode_state="inactivo"
-        opencode_color="$_th_dim"
+        opencode_color="$_th_text"
         opencode_dot="○"
     fi
     db_size=""
@@ -351,8 +350,6 @@ termux_dashboard_render() {
         else bat_color="$_th_green"
         fi
     fi
-    local update_color="$_th_yellow"
-    [[ "$last_update" != nunca* ]] && update_color="$_th_green"
 
     local cols box_w inner
     cols=$(_th_term_cols)
@@ -365,121 +362,103 @@ termux_dashboard_render() {
     [ "$_TH_DASH_MARGIN" -lt 0 ] && _TH_DASH_MARGIN=0
 
     printf '\n'
-    _th_box_top "$box_w" "$model" "$android"
-    _th_box_row "" 0 "$inner"
+    _th_retro_header "$box_w" "$model" "$android"
+    _th_plain_row "" 0 "$inner"
 
-    local bat_val="${battery:-n/d}" avail_val="${avail:-?}" ip_val="${ip:-n/d}"
-    ip_val=$(_th_truncate "$ip_val" 24)
-    local s1_plain="Batería $bat_val" s2_plain="Libre $avail_val" s3_plain="IP $ip_val"
-    local s1="${_th_dim}Batería${_th_reset} ${bat_color}${_th_bold}${bat_val}${_th_reset}"
-    local s2="${_th_dim}Libre${_th_reset} ${_th_green}${_th_bold}${avail_val}${_th_reset}"
-    local s3="${_th_dim}IP${_th_reset} ${_th_cyan}${_th_bold}${ip_val}${_th_reset}"
-    local gap spaces len_total stats_ok=0
-    for gap in 3 2 1; do
-        len_total=$((2 + ${#s1_plain} + gap + ${#s2_plain} + gap + ${#s3_plain}))
-        if [ "$len_total" -le $((inner - 1)) ]; then
-            printf -v spaces '%*s' "$gap" ''
-            _th_box_row "  ${s1}${spaces}${s2}${spaces}${s3}" "$len_total" "$inner"
-            stats_ok=1
-            break
-        fi
-    done
-    if [ "$stats_ok" = "0" ]; then
-        local len12=$((2 + ${#s1_plain} + 2 + ${#s2_plain}))
-        if [ "$len12" -le $((inner - 1)) ]; then
-            _th_box_row "  ${s1}  ${s2}" "$len12" "$inner"
-        else
-            _th_box_row "  ${s1}" "$((2 + ${#s1_plain}))" "$inner"
-            _th_box_row "  ${s2}" "$((2 + ${#s2_plain}))" "$inner"
-        fi
-        _th_box_row "  ${s3}" "$((2 + ${#s3_plain}))" "$inner"
+    local bat_val="${battery:-n/d}"
+    local bar_w=16 bar_fill=0
+    if [ -n "$bat_num" ] && [[ "$bat_num" =~ ^[0-9]+$ ]]; then
+        bar_fill=$(( (bat_num * bar_w + 50) / 100 ))
+        [ "$bar_fill" -lt 0 ] && bar_fill=0
+        [ "$bar_fill" -gt "$bar_w" ] && bar_fill=$bar_w
     fi
+    local bar_filled="" bar_empty=""
+    if [ "$bar_fill" -gt 0 ]; then
+        printf -v bar_filled '%*s' "$bar_fill" ''
+        bar_filled=${bar_filled// /█}
+    fi
+    if [ "$bar_fill" -lt "$bar_w" ]; then
+        printf -v bar_empty '%*s' "$((bar_w - bar_fill))" ''
+        bar_empty=${bar_empty// /░}
+    fi
+    local bat_plain="Batería  [${bar_filled}${bar_empty}] ${bat_val}"
+    local bat_colored="${_th_muted}Batería${_th_reset}  ${_th_muted}[${_th_reset}${bat_color}${bar_filled}${_th_bar_bg}${bar_empty}${_th_reset}${_th_muted}]${_th_reset} ${bat_color}${_th_bold}${bat_val}${_th_reset}"
+    _th_plain_row "$bat_colored" "${#bat_plain}" "$inner"
+
+    local avail_val="${avail:-?}" ip_val="${ip:-n/d}"
+    ip_val=$(_th_truncate "$ip_val" 24)
+    local net_plain="Libre    ${avail_val}    IP ${ip_val}"
+    local net_colored="${_th_muted}Libre${_th_reset}    ${_th_cyan}${_th_bold}${avail_val}${_th_reset}    ${_th_muted}IP${_th_reset} ${_th_blue}${_th_bold}${ip_val}${_th_reset}"
+    _th_plain_row "$net_colored" "${#net_plain}" "$inner"
 
     local oc_plain="OpenCode ${opencode_dot} ${opencode_state}"
-    local oc_colored="${_th_dim}OpenCode${_th_reset} ${opencode_color}${opencode_dot} ${opencode_state}${_th_reset}"
+    local oc_colored="${_th_muted}OpenCode${_th_reset} ${opencode_color}${opencode_dot} ${opencode_state}${_th_reset}"
     if [ -n "$db_size" ]; then
         oc_plain+=" · ${db_size}"
-        oc_colored+=" ${_th_border}·${_th_reset} ${_th_dim}${db_size}${_th_reset}"
+        oc_colored+=" ${_th_dim}·${_th_reset} ${_th_muted}${db_size}${_th_reset}"
     fi
-    local pkg_plain="Paquetes ${last_update}"
-    local pkg_colored="${_th_dim}Paquetes${_th_reset} ${update_color}${_th_bold}${last_update}${_th_reset}"
-    local oc_pkg_ok=0
-    for gap in 3 2; do
-        len_total=$((2 + ${#oc_plain} + gap + ${#pkg_plain}))
-        if [ "$len_total" -le $((inner - 1)) ]; then
-            printf -v spaces '%*s' "$gap" ''
-            _th_box_row "  ${oc_colored}${spaces}${pkg_colored}" "$len_total" "$inner"
-            oc_pkg_ok=1
-            break
-        fi
-    done
-    if [ "$oc_pkg_ok" = "0" ]; then
-        _th_box_row "  ${oc_colored}" "$((2 + ${#oc_plain}))" "$inner"
-        _th_box_row "  ${pkg_colored}" "$((2 + ${#pkg_plain}))" "$inner"
-    fi
+    _th_plain_row "$oc_colored" "${#oc_plain}" "$inner"
 
-    _th_box_row "" 0 "$inner"
+    local pkg_plain="Paquetes ${last_update}"
+    local pkg_colored="${_th_muted}Paquetes${_th_reset} ${_th_yellow}${_th_bold}${last_update}${_th_reset}"
+    _th_plain_row "$pkg_colored" "${#pkg_plain}" "$inner"
+
+    _th_plain_row "" 0 "$inner"
 
     local count="${#_TH_SESSION_IDS[@]}"
     local sec_title="Sesiones recientes"
-    local sec_plain="  ▸ ${sec_title}"
-    local sec_colored="  ${_th_mauve}${_th_bold}▸${_th_reset} ${_th_white}${sec_title}${_th_reset}"
+    local sec_left="── "
     local count_plain="${count}"
-    local count_colored="${_th_mauve}${_th_bold}${count}${_th_reset}"
-    [ "$count" -eq 0 ] && count_colored="${_th_border}${count}${_th_reset}"
-    local sec_gap=$((inner - ${#sec_plain} - ${#count_plain} - 2))
-    [ "$sec_gap" -lt 1 ] && sec_gap=1
-    printf -v spaces '%*s' "$sec_gap" ''
-    _th_box_row "${sec_colored}${spaces}${count_colored}" "$(( ${#sec_plain} + sec_gap + ${#count_plain} ))" "$inner"
+    local dashes=$((inner - ${#sec_left} - ${#sec_title} - 1 - 1 - ${#count_plain}))
+    [ "$dashes" -lt 2 ] && dashes=2
+    local sec_rule
+    sec_rule=$(_th_rule "$dashes")
+    local sec_colored="${_th_dim}${sec_left}${_th_reset}${_th_yellow}${_th_bold}${sec_title}${_th_reset}${_th_dim} ${sec_rule} ${_th_reset}${_th_orange}${_th_bold}${count_plain}${_th_reset}"
+    local sec_plain="${sec_left}${sec_title} ${sec_rule} ${count_plain}"
+    _th_plain_row "$sec_colored" "${#sec_plain}" "$inner"
 
-    _th_box_row "" 0 "$inner"
+    _th_plain_row "" 0 "$inner"
 
     if [ "$count" -gt 0 ]; then
-        local i=0 sid title dir when short_dir title_show num_str indent
-        local num_w=2
-        local prefix_len=$((2 + num_w + 1))
-        local title_max=$((inner - 2 - prefix_len))
+        local i=0 sid title dir when short_dir title_show spaces
+        local num_w=${#count}
+        local prefix_len=$((num_w + 3))
+        local title_max=$((inner - prefix_len - 2))
         [ "$title_max" -lt 12 ] && title_max=12
-        printf -v indent '%*s' "$prefix_len" ''
         for sid in "${_TH_SESSION_IDS[@]}"; do
             title="${_TH_SESSION_TITLES[$i]}"
             dir="${_TH_SESSION_DIRS[$i]}"
             when="${_TH_SESSION_WHENS[$i]}"
             title_show=$(_th_truncate "$title" "$title_max")
-            printf -v num_str '%-*d' "$num_w" "$((i + 1))"
-            local sess_colored="  ${_th_mauve}${_th_bold}${num_str}${_th_reset} ${_th_white}${title_show}${_th_reset}"
-            local sess_plain="  ${num_str} ${title_show}"
-            _th_box_row "$sess_colored" "${#sess_plain}" "$inner"
+            local line1_plain="[$((i + 1))] ${title_show}"
+            local line1_colored="${_th_yellow}${_th_bold}[$((i + 1))]${_th_reset} ${_th_white}${title_show}${_th_reset}"
+            _th_plain_row "$line1_colored" "${#line1_plain}" "$inner"
 
             short_dir=$(_th_short_path "$dir")
-            local meta_max=$((inner - 2 - prefix_len - ${#when} - 3))
+            local meta_max=$((inner - 2 - prefix_len - ${#when} - 5))
             [ "$meta_max" -lt 6 ] && meta_max=6
             short_dir=$(_th_truncate "$short_dir" "$meta_max")
-            local meta_colored="${indent}${_th_dim}${when}${_th_reset} ${_th_border}·${_th_reset} ${_th_teal}${short_dir}${_th_reset}"
-            local meta_plain="${indent}${when} · ${short_dir}"
-            _th_box_row "$meta_colored" "${#meta_plain}" "$inner"
+            printf -v spaces '%*s' "$prefix_len" ''
+            local line2_plain="${spaces}${when}  ·  ${short_dir}"
+            local line2_colored="${spaces}${_th_yellow}${when}${_th_reset}  ${_th_dim}·${_th_reset}  ${_th_cyan}${short_dir}${_th_reset}"
+            _th_plain_row "$line2_colored" "${#line2_plain}" "$inner"
             i=$((i + 1))
-            if [ "$i" -lt "$count" ]; then
-                _th_box_row "" 0 "$inner"
-            fi
         done
     else
-        local empty_plain="  (sin sesiones)"
-        _th_box_row "  ${_th_dim}(sin sesiones)${_th_reset}" "${#empty_plain}" "$inner"
+        local empty_plain="(sin sesiones)"
+        _th_plain_row "${_th_dim}${empty_plain}${_th_reset}" "${#empty_plain}" "$inner"
     fi
 
-    _th_box_row "" 0 "$inner"
+    _th_plain_row "" 0 "$inner"
     if [ -t 1 ]; then
-        _th_quick_actions "$inner"
+        _th_retro_actions "$inner"
     fi
-    printf '%*s%s╰%s╯%s\n' "${_TH_DASH_MARGIN:-1}" "" "$_th_border" "$(_th_rule $((box_w - 2)))" "$_th_reset"
 }
-
 termux_dashboard_menu() {
     local key sid dir title status
     while true; do
         termux_dashboard_render
-        printf '%*s%s❯%s ' "$(( ${_TH_DASH_MARGIN:-1} + 1 ))" "" "$_th_mauve$_th_bold" "$_th_reset"
+        printf '%*s%s❯%s ' "$(( ${_TH_DASH_MARGIN:-1} + 1 ))" "" "$_th_orange$_th_bold" "$_th_reset"
         while true; do
             IFS= read -rsn1 key
             local read_rc=$?
@@ -660,7 +639,7 @@ _termux_prompt_command() {
     fi
     # Readline must know every ANSI color sequence is zero-width; without \[...\]
     # wrappers it miscounts the prompt width and history navigation leaves old text behind.
-    PS1="\n\[${_th_cyan}\]${dir}${gitpart}\[${_th_reset}\] \[${_th_dim}\]${now}\[${_th_reset}\]${status_part}\n\[${_th_green}\]\[${_th_bold}\]❯\[${_th_reset}\] "
+    PS1="\n\[${_th_cyan}\]${dir}${gitpart}\[${_th_reset}\] \[${_th_muted}\]${now}\[${_th_reset}\]${status_part}\n\[${_th_orange}\]\[${_th_bold}\]❯\[${_th_reset}\] "
 }
 
 if [ -n "${BASH_VERSION:-}" ]; then

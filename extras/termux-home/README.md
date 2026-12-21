@@ -50,8 +50,9 @@ sesiones vacía.
   12 horas (`7:15 PM`).
   El prompt de dos líneas envuelve todas las secuencias ANSI en `\[...\]` para que Readline
   calcule bien el ancho y no deje restos al navegar por el historial con ↑/↓.
-  La interfaz del dashboard usa paleta Catppuccin Mocha (256 colores), borde redondeado con
-  título, sesiones numeradas con metadatos tenues, acciones rápidas en rejilla y se adapta al
-  ancho de la terminal (se centra en pantallas anchas y evita desbordes en pantallas estrechas).
+  La interfaz del dashboard usa paleta Tokyo Night (256 colores) con layout retro de barras:
+  cabecera de doble línea, barra de batería con bloques, sesiones en dos líneas con `[n]`,
+  acciones rápidas entre corchetes y se adapta al ancho de la terminal (se centra en pantallas
+  anchas y evita desbordes en pantallas estrechas).
 - El APK abre el dashboard directamente en el primer arranque cuando **Inicio nativo al abrir**
   está desactivado. Si está activado, muestra el overlay nativo de inicio.
