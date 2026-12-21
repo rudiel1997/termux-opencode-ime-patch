@@ -88,7 +88,9 @@ git apply --check /ruta/a/termux-opencode-ime-patch/patches/0005-termux-ime-file
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0005-termux-ime-file-attachments.patch
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0006-termux-ime-agent-prompt-shape.patch
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0006-termux-ime-agent-prompt-shape.patch
-git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt"
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0007-termux-drawer-catppuccin.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0007-termux-drawer-catppuccin.patch
+git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt + drawer"
 ```
 
 Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
@@ -195,7 +197,12 @@ Conserva íntegras las piezas del espejo IME:
 ### App, dashboard y clientes
 
 - `TermuxActivity.java`: detección de OpenCode en primer plano vía `/proc` en hilo trabajador (`mOpencodeInputTypeExecutor`, `mOpencodeCheckerActive`, `isOpencodeForeground`, `findOpencodeChildInPgrp`, `applyOpencodeInputType`, `refreshContextualExtraKeys`), overlay nativo (`showNativeHomeOverlay`, `hideNativeHomeOverlay`, `maybeShowNativeHome`, `toggleNativeHome`), drawer/acciones (`openDashboardSession`, `openUpdateSession`, `requestPackageUpdate`, `showCommandPalette`, `setQuickActionsView`) y arranque directo del dashboard en `onServiceConnected` si no hay sesiones y `!isNativeHomeEnabled()`.
-- Recursos: `activity_termux.xml` (drawer/overlay `native_home_overlay`/botones), `item_terminal_sessions_list.xml`, iconos `ic_dashboard/ic_update/ic_commands`, `values/colors.xml`, `values-night/colors.xml`, `styles.xml`, `themes.xml`, `strings.xml`, `values-night/themes.xml`.
+- Recursos: `activity_termux.xml` (drawer/overlay `native_home_overlay`/botones), `item_terminal_sessions_list.xml`, iconos `ic_dashboard/ic_update/ic_commands/ic_keyboard/ic_add`, `drawer_background`, `current_session*`/`session_ripple*`, colores `ui_drawer_*` en `values/colors.xml` y `values-night/colors.xml`, `styles.xml`, `themes.xml`, `themes.xml` de noche y `strings.xml`.
+- **Drawer nativo Catppuccin (capa `0007-termux-drawer-catppuccin.patch`)**:
+  - `activity_termux.xml`: panel de `300dp` con fondo `@drawable/drawer_background`, cabecera `◆ TERMUX` / `Panel rápido` y `settings_button` de 44dp; etiquetas `SESIONES`/`ACCIONES`; `ListView` con padding 12dp, divisor transparente de 6dp y `listSelector` transparente; botones en filas de dos columnas (`toggle_keyboard_button`, `new_session_button`, `home_dashboard_button`, `update_packages_button`) y `command_palette_button` a ancho completo.
+  - `item_terminal_sessions_list.xml`: `session_index`, `session_title`, `session_status`, `session_detail`; una línea de título y una de detalle con `ellipsize="end"`.
+  - `TermuxSessionsListViewController.java`: `setBackground` según tema día/noche, `setActivated(isCurrent)`, colores `ui_drawer_*`, estado `●`/`○` y detalle con spans (`ForegroundColorSpan` teal/tenue/dim); mantiene clic y pulsación larga.
+  - `styles.xml`: `TermuxActivity.Drawer.QuickActionButton` con `backgroundTint`/`textColor`/`iconTint` de `ui_drawer_*`, radio 14dp, borde 1dp `ui_drawer_stroke` y ripple `ui_drawer_ripple`.
 - `TermuxTerminalViewClient.java` y `TermuxTerminalSessionActivityClient.java`: el pegado llama `mActivity.getTerminalView().pasteText(text)` (no `mEmulator.paste` directo). `addToolSession()` abre dashboard/update en sesión nueva.
 - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`: lista con estado/acción, layouts contextuales (`extra-keys`/`extra-keys-shell`), claves `DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`, y recarga solo si cambia la matriz.
 - `termux-shared`: `ExtraKeysConstants` (alias especiales), `TermuxPropertyConstants`/`TermuxSharedProperties` (`extra-keys-shell` y su valor por defecto).
@@ -240,12 +247,14 @@ bash scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk 1002
 
 Debe comprobar `com.termux`, `versionCode 1002`, `arm64-v8a`, firma v1+v2 con el certificado testkey, y presencia en DEX de:
 
-- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `openDashboardSession`;
+- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `openDashboardSession`, `session_detail`;
 - Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`;
 - Adjuntos de imágenes: `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`;
 - Selector de archivos: `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`.
 
-Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (o nombre equivalente), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk` (o nombre equivalente; SHA-256 de referencia `7221a491705659f21f1d88220edb6f8c4d4b4cabc260b50cb4dd1e58c93f82e7`), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
+
+> En Termux/arm64 el NDK precompilado es `linux-x86_64` y no puede ejecutarse. Para builds locales que solo cambian Java/recursos, parte de las librerías `lib/arm64-v8a/*.so` de un APK anterior, colócalas en `app/src/main/jniLibs/arm64-v8a/`, ejecuta `:app:assembleDebug` excluyendo las tareas `configureNdkBuildDebug[*]`/`buildNdkBuildDebug[*]` de `:app`, `:terminal-emulator` y `:termux-shared`, y retira `jniLibs` del árbol de trabajo antes de commitear. Verifica que el APK conserve `lib/arm64-v8a/` y que el SHA de cada `.so` coincida con el APK de referencia. En CI Linux normal no hace falta este rodeo.
 
 ## 7. Instalación y prueba real
 
@@ -255,9 +264,10 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-agent-promp
    adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
-   sha256sum /sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk
+   sha256sum /sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk
    ```
 3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
+   - drawer nativo rediseñado: cabecera, tarjeta de sesión sin cortes raros, botones completos, modo día/noche y acciones;
    - primer arranque con `show_native_home=false`, overlay nativo, drawer, actualizar y comandos;
    - placeholder, `/models` + `Search`, escritura/borrado/sugerencias con Gboard;
    - pegado compacto `[Pasted ~N lines]` y expansión de tokens;
@@ -296,9 +306,14 @@ git diff <commit-antes-de-selector>..<commit-antes-de-0006> -- \
   > patches/0005-termux-ime-file-attachments.patch
 
 # 0006: detección de prompt independiente del agente (encima de 0005)
-git diff <commit-antes-de-0006>..HEAD -- \
+git diff <commit-antes-de-0006>..<commit-antes-de-0007> -- \
   app terminal-emulator terminal-view termux-shared \
   > patches/0006-termux-ime-agent-prompt-shape.patch
+
+# 0007: rediseño del drawer nativo con paleta Catppuccin (encima de 0006)
+git diff <commit-antes-de-0007>..HEAD -- \
+  app terminal-emulator terminal-view termux-shared \
+  > patches/0007-termux-drawer-catppuccin.patch
 ```
 
-Comprueba en un checkout limpio que los seis aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
+Comprueba en un checkout limpio que los siete aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.

@@ -8,7 +8,7 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `026474dc`:
+Resultado esperado en la referencia `e3441792`:
 
 - `:terminal-view`: **26 tests** (`ImePromptTextTest` 17 + `ImeImageAttachmentTest` 9), 0 fallos.
 - `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
@@ -32,7 +32,7 @@ El workflow `patches/0003-ci-official-kitty-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0` y `026474dc` aún no tienen run de CI propio):
+Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc` y `e3441792` aún no tienen run de CI propio):
 
 - Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
 - Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
@@ -85,19 +85,19 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+agent-prompt-wip`) |
+| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+drawer-wip`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix` y `isPromptShapeAt` en alguna `classes*.dex` |
-| Código dashboard | `openDashboardSession` en alguna `classes*.dex` |
+| Código dashboard/drawer | `openDashboardSession` y `session_detail` en alguna `classes*.dex`; recursos `drawer_title`, `ui_drawer_accent`, `drawer_background` en el APK |
 | Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache` y `readImageBytes` en alguna `classes*.dex` |
 | Código adjuntos de imágenes | `ImeImageAttachment`, `ImagePasteBridge` y `Api25ImageContent` en alguna `classes*.dex` |
 | Código selector de archivos | `AndroidFilePathResolver`, `enqueuePickedFiles` y `attachFilesFromPicker` en alguna `classes*.dex` |
-| SHA-256 de referencia | `00c0fd25d8cde880bed3ca69268a4c51c5b2e85a4a04b121e19408eabaee779d` |
+| SHA-256 de referencia | `7221a491705659f21f1d88220edb6f8c4d4b4cabc260b50cb4dd1e58c93f82e7` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk`, `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -106,7 +106,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -123,6 +123,11 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 4. Con el ajuste activado, cierra y reabre Termux: debe mostrarse el overlay nativo; con `Continuar terminal` debe verse la terminal normal.
 5. Botones del drawer `Inicio`, `Actualizar` y `Comandos`: deben abrir dashboard, sesión de actualización (con confirmación si OpenCode está en primer plano) y paleta de comandos respectivamente.
 6. Si instalaste `extras/termux-home/`, prueba `termux-dashboard`, `termux-update --check` y `[e] Espacio`/`[l] Logs`/`[r] Refrescar`/`[1-9]` sesiones recientes; si `sesame-root` está en el `PATH` o en `~/bin/sesame-root`, `[s] Sesame-root` debe ejecutarlo y salir del dashboard, y si falta debe avisar y volver al menú. El dashboard debe verse con borde redondeado, paleta pastel (Catppuccin Mocha), acciones en rejilla y sin desbordar el ancho de la terminal (probar al menos a 54 columnas).
+7. **Drawer nativo rediseñado (`e3441792`)**: abre el drawer desde el borde izquierdo o la tecla extra `DRAWER` y comprueba:
+   - panel de 300dp con fondo `#181825` (noche) o `#EFF1F5` (día), esquinas derechas redondeadas y sombra; cabecera `◆ TERMUX` + `Panel rápido` y engranaje mauve a la derecha que abre Ajustes;
+   - la sesión actual aparece como tarjeta redondeada con borde mauve, índice `1`, título `Dashboard` en una sola línea y debajo `~ · …` con elipsis (sin partirse en 3 líneas); con varias sesiones se ven tarjetas separadas y el punto `●`/`○` según estado;
+   - las acciones se ven completas y con icono: `Teclado`, `Nueva sesión`, `Inicio`, `Actualizar`, `Comandos` (sin `Actuali…`/`Coman…`); probar clic y pulsación larga en `Teclado` y `Nueva sesión`, y el resto de acciones;
+   - cambiar entre modo oscuro/claro y verificar la paleta Catppuccin Mocha/Latte sin texto ilegible.
 
 ### 6.1 Placeholder de sesión nueva
 

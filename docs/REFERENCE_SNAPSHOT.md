@@ -4,9 +4,10 @@
 
 - Repo de trabajo privado: `rudiel1997/termux-sixel-arm64` (público de documentación/parches: `rudiel1997/termux-opencode-ime-patch`).
 - Rama activa: `ime-opencode-official-kitty`.
-- Commit de referencia: `026474dcde5ec13e437d47f1a02d2a374a7aa857` (`fix(ime): detect OpenCode prompt shape for any agent`).
+- Commit de referencia: `e34417928a40d2b9369d95909b095400c4b60aed` (`style(drawer): modernize side drawer with Catppuccin palette`).
 - Tags de referencia:
-  - `good/ime-kitty-official-1002-026474dc` → `026474dc` (esta línea; añade detección de prompt independiente del agente sobre `9abc29c0`).
+  - `good/ime-kitty-official-1002-e3441792` → `e3441792` (esta línea; añade el rediseño Catppuccin del drawer nativo sobre `026474dc`).
+  - `good/ime-kitty-official-1002-026474dc` → `026474dc` (referencia previa, preservada; detección de prompt independiente del agente).
   - `good/ime-kitty-official-1002-9abc29c0` → `9abc29c0` (referencia previa, preservada; renderer oficial + PR `#5238` + IME/Gboard/dashboard + adjuntos de imágenes + selector de archivos).
   - `good/ime-kitty-official-1002-c3a1f18` → `c3a1f18f` (referencia previa con adjuntos de imágenes por portapapeles, preservada).
   - `good/ime-kitty-official-1002-714e216` → `714e216f` (referencia base previa a adjuntos, preservada).
@@ -25,35 +26,40 @@
   - `c3a1f18f` adjuntos de imágenes desde el portapapeles Android/Gboard mediante archivo temporal y pegado de rutas locales de OpenCode.
   - `9abc29c0` opción «Adjuntar archivos…» en el menú More: selector nativo múltiple, copia temporal de compatibles ≤20 MB, rutas reales Android para incompatibles o >20 MB y espejo de chips PDF/Video/SVG.
   - `026474dc` detección estructural del prompt para cualquier agente: valida borde/footer/indentación en `ImePromptText` en lugar de buscar `Build`/`esc`, corrigiendo el reset tras enviar y el cambio de pestaña con Jailbreak, Plan, Shell o agentes personalizados.
-- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `026474dc`):
+  - `e3441792` rediseño del drawer nativo con paleta Catppuccin Mocha/Latte: panel de 300dp con esquinas redondeadas y sombra, cabecera `◆ TERMUX` + engranaje de ajustes, lista de sesiones con índice, punto de estado y detalle con elipsis, y acciones en rejilla con iconos y etiquetas completas.
+- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `e3441792`):
   - `patches/0001-termux-kitty-graphics-pr5238.patch` (6 archivos, +3440/−45): base Kitty del PR `#5238`.
   - `patches/0002-termux-ime-dashboard-official.patch` (37 archivos, +5285/−52): capas propias de renderizado/rendimiento, IME/Gboard, correcciones de teclas extra y dashboard.
   - `patches/0003-ci-official-kitty-build.patch` (2 archivos, +27/−0): workflows `debug_build.yml` y `run_tests.yml`.
   - `patches/0004-termux-ime-image-attachments.patch` (7 archivos, +778/−11): `Api25ImageContent`, `ImagePasteBridge`, `ImeImageAttachment`, enganche en `TerminalView`/clientes de pegado y `ImeImageAttachmentTest`.
   - `patches/0005-termux-ime-file-attachments.patch` (7 archivos, +895/−48): selector `ACTION_OPEN_DOCUMENT`, `AndroidFilePathResolver`, ampliación de `ImagePasteBridge`/`ImeImageAttachment`/`TerminalView`, textos y tests.
   - `patches/0006-termux-ime-agent-prompt-shape.patch` (3 archivos, +164/−36): helpers geométricos en `ImePromptText`, delegación en `TerminalView` y tests para agentes distintos de Build.
+  - `patches/0007-termux-drawer-catppuccin.patch` (18 archivos, +376/−109): layout del drawer y de la fila de sesión, adaptador `TermuxSessionsListViewController`, colores `ui_drawer_*` día/noche, estilos/temas, shapes de sesión y fondo del panel, iconos `ic_keyboard`/`ic_add` y textos del drawer.
 - Scripts opcionales de dashboard de shell: `extras/termux-home/`.
 
 ## APK de referencia
 
 | Campo | Valor |
 |---|---|
-| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` |
-| SHA-256 | `00c0fd25d8cde880bed3ca69268a4c51c5b2e85a4a04b121e19408eabaee779d` |
-| Tamaño | `38,575,029` bytes |
+| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk` |
+| SHA-256 | `7221a491705659f21f1d88220edb6f8c4d4b4cabc260b50cb4dd1e58c93f82e7` |
+| Tamaño | `38,583,045` bytes |
 | package | `com.termux` |
 | versionCode | `1002` |
-| versionName | `0.118.3+agent-prompt-wip` |
+| versionName | `0.118.3+drawer-wip` |
 | ABI | `arm64-v8a` (única en `lib/`) |
 | Firma | v1+v2 verificada (certificado testkey; empaquetado debug de Termux) |
 | Certificado SHA-256 | `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Firma | testkey pública de Termux (`testkey_untrusted.jks`) |
-| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`, `findPromptBorderPrefix`, `isPromptShapeAt` presentes |
+| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`, `findPromptBorderPrefix`, `isPromptShapeAt`, `session_detail` presentes |
+| Recursos nuevos | `drawer_title`, `drawer_subtitle`, `drawer_sessions_label`, `drawer_actions_label`, `drawer_action_keyboard`, `drawer_action_new_session`, colores `ui_drawer_*`, `drawer_background`, `ic_keyboard`, `ic_add` |
 | Actividad de inicio | `com.termux.app.TermuxActivity` (sin Termux Launcher) |
 | Draft release de prueba | no usado en esta build local (el run de CI histórico es de `714e216f`) |
-| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` |
+| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-drawer-wip-arm64.apk` |
 
-La APK previamente validada `termux-ime-opencode-1002-attach-files-wip-arm64.apk` (hash `4f9d3f01…1a81`), `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
+La APK previamente validada `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (hash `00c0fd25…779d`), `termux-ime-opencode-1002-attach-files-wip-arm64.apk` (hash `4f9d3f01…1a81`), `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
+
+> **Estado de la build `drawer-wip`:** compilada localmente y verificada con `scripts/verify-apk.sh` (badging, ABI arm64-v8a, firma v1+v2 testkey, marcadores DEX y libs nativas idénticas a la build previa). Aún no está instalada ni validada visualmente en el dispositivo; al instalarla, revisar el drawer en [docs/BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md) sección 6.0 y confirmar el resultado.
 
 Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y `backups/termux-ime-opencode-1002-GOOD-2522c98-arm64.apk`, SHA-256 `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3`.
 
@@ -66,7 +72,7 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
   - `:terminal-emulator:testDebugUnitTest`: **229 tests** (`KittyGraphicsTest`, `KittyPlacementLayerTest`, `DecSetTest` y suite oficial), 0 fallos.
   - Total local: **255 tests, 0 fallos**.
   - `:app:compileDebugJavaWithJavac` correcto con `-Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2`; la suite `:app:testDebugUnitTest` no corre en Termux/arm64 por el `aapt2` Linux x86_64.
-- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f`, `9abc29c0` y `026474dc` aún no tienen run de CI propio):
+- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc` y `e3441792` aún no tienen run de CI propio):
   - Build push (`ime-opencode-official-kitty`): run `50519908403` — success (`apt-android-7` y `apt-android-5`).
   - Unit tests push: run `50519908367` — success (incluye `:app:testDebugUnitTest`).
 - Cobertura nueva relevante:
@@ -134,6 +140,12 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - **Scripts del dashboard (`extras/termux-home/`):**
   - `termux-home.sh` cachea batería/IP con lock `status.refresh.lock`, un solo refresco y `TERMUX_HOME_STATUS_TIMEOUT=30` (evita 4 llamadas duplicadas y `Connection refused` de Termux:API); prueba aislada 30/30 y refresco real en 3 s (`battery=37`, `ip=192.168.1.68`).
   - El prompt `PS1` envuelve las secuencias ANSI en `\[...\]`; prueba en PTY: antes de la corrección al pulsar ↑/↓ quedaban restos del borrador anterior, después Readline redibuja desde la columna del prompt y reemplaza la línea limpiamente.
+
+### Rediseño del drawer nativo (`e3441792`)
+
+- **Problema observado en captura del usuario:** el drawer de 240dp tenía solo un engranaje suelto, la sesión se partía en 3 líneas (`▸ [1] ● Dashboard` + ruta/título mezclados), usaba fondo negro plano y los botones inferiores `Actualizar`/`Comandos` quedaban truncados (`Actuali…`, `Coman…`) en una fila de tres.
+- **Cambios:** ancho de 300dp, fondo `ui_drawer_bg` con esquinas derechas redondeadas (24dp) y sombra, cabecera `◆ TERMUX` / `Panel rápido` con botón de ajustes de 44dp, etiquetas `SESIONES`/`ACCIONES`, fila de sesión con índice mauve, título en una línea con elipsis, punto de estado y detalle (`~` en teal · título) en una línea, y acciones en rejilla de dos columnas (`Teclado`, `Nueva sesión`, `Inicio`, `Actualizar`) más `Comandos` a ancho completo. Paleta Catppuccin Mocha en `values-night` y Latte en `values`.
+- **Verificación:** `:app:compileDebugJavaWithJavac` y `:app:assembleDebug` correctos; APK `0.118.3+drawer-wip` verificado con badging, firma, recursos `ui_drawer_*`/layout y librerías arm64 idénticas a la build previa. Pendiente de instalar y validar visualmente el drawer en el dispositivo.
 
 ## Logs de diagnóstico
 

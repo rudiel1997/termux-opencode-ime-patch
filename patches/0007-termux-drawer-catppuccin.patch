@@ -1,0 +1,739 @@
+diff --git a/app/src/main/java/com/termux/app/terminal/TermuxSessionsListViewController.java b/app/src/main/java/com/termux/app/terminal/TermuxSessionsListViewController.java
+index 34ac0e75..240eb29c 100644
+--- a/app/src/main/java/com/termux/app/terminal/TermuxSessionsListViewController.java
++++ b/app/src/main/java/com/termux/app/terminal/TermuxSessionsListViewController.java
+@@ -1,13 +1,10 @@
+ package com.termux.app.terminal;
+ 
+ import android.annotation.SuppressLint;
+-import android.graphics.Color;
+-import android.graphics.Paint;
+-import android.graphics.Typeface;
+-import android.text.SpannableString;
++import android.text.SpannableStringBuilder;
+ import android.text.Spanned;
+ import android.text.TextUtils;
+-import android.text.style.StyleSpan;
++import android.text.style.ForegroundColorSpan;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ import android.view.ViewGroup;
+@@ -31,9 +28,6 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
+ 
+     final TermuxActivity mActivity;
+ 
+-    final StyleSpan boldSpan = new StyleSpan(Typeface.BOLD);
+-    final StyleSpan italicSpan = new StyleSpan(Typeface.ITALIC);
+-
+     public TermuxSessionsListViewController(TermuxActivity activity, List<TermuxSession> sessionList) {
+         super(activity.getApplicationContext(), R.layout.item_terminal_sessions_list, sessionList);
+         this.mActivity = activity;
+@@ -49,21 +43,27 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
+             sessionRowView = inflater.inflate(R.layout.item_terminal_sessions_list, parent, false);
+         }
+ 
++        TextView sessionIndexView = sessionRowView.findViewById(R.id.session_index);
+         TextView sessionTitleView = sessionRowView.findViewById(R.id.session_title);
++        TextView sessionStatusView = sessionRowView.findViewById(R.id.session_status);
++        TextView sessionDetailView = sessionRowView.findViewById(R.id.session_detail);
+ 
+-        TerminalSession sessionAtRow = getItem(position).getTerminalSession();
++        TermuxSession termuxSession = getItem(position);
++        TerminalSession sessionAtRow = termuxSession != null ? termuxSession.getTerminalSession() : null;
+         if (sessionAtRow == null) {
++            sessionIndexView.setText(String.valueOf(position + 1));
+             sessionTitleView.setText("null session");
++            sessionStatusView.setText("");
++            sessionDetailView.setVisibility(View.GONE);
+             return sessionRowView;
+         }
+ 
+         boolean shouldEnableDarkTheme = ThemeUtils.shouldEnableDarkTheme(mActivity, NightMode.getAppNightMode().getName());
++        sessionRowView.setBackground(ContextCompat.getDrawable(mActivity,
++            shouldEnableDarkTheme ? R.drawable.session_background_black_selected : R.drawable.session_background_selected));
+ 
+-        if (shouldEnableDarkTheme) {
+-            sessionTitleView.setBackground(
+-                ContextCompat.getDrawable(mActivity, R.drawable.session_background_black_selected)
+-            );
+-        }
++        boolean isCurrent = sessionAtRow == mActivity.getCurrentSession();
++        sessionRowView.setActivated(isCurrent);
+ 
+         String name = sessionAtRow.mSessionName;
+         String sessionTitle = sessionAtRow.getTitle();
+@@ -72,37 +72,62 @@ public class TermuxSessionsListViewController extends ArrayAdapter<TermuxSession
+             sessionCwd = "~" + sessionCwd.substring(com.termux.shared.termux.TermuxConstants.TERMUX_HOME_DIR_PATH.length());
+         }
+ 
+-        String numberPart = "[" + (position + 1) + "] ";
+-        String sessionNamePart = (TextUtils.isEmpty(name) ? "" : name);
+-        boolean isCurrent = sessionAtRow == mActivity.getCurrentSession();
+-        String statusMark = sessionAtRow.isRunning() ? "●" : "○";
+-        String firstLine = (isCurrent ? "▸ " : "  ") + numberPart + statusMark + " " + sessionNamePart;
+-
+-        String detail = "";
+-        if (!TextUtils.isEmpty(sessionCwd)) detail = sessionCwd;
+-        if (!TextUtils.isEmpty(sessionTitle) && !sessionTitle.equals(sessionCwd)) {
+-            detail = detail.isEmpty() ? sessionTitle : detail + " · " + sessionTitle;
++        String primaryTitle = !TextUtils.isEmpty(name) ? name
++            : (!TextUtils.isEmpty(sessionTitle) ? sessionTitle : "Sesión " + (position + 1));
++
++        sessionIndexView.setText(String.valueOf(position + 1));
++        sessionTitleView.setText(primaryTitle);
++
++        boolean running = sessionAtRow.isRunning();
++        int exitStatus = sessionAtRow.getExitStatus();
++        int titleColor;
++        int statusColor;
++        String statusMark;
++        if (running) {
++            statusMark = "●";
++            statusColor = ContextCompat.getColor(mActivity, R.color.ui_drawer_green);
++            titleColor = ContextCompat.getColor(mActivity, R.color.ui_drawer_text);
++        } else {
++            statusMark = "○";
++            statusColor = ContextCompat.getColor(mActivity, exitStatus == 0 ? R.color.ui_drawer_dim : R.color.ui_drawer_red);
++            titleColor = ContextCompat.getColor(mActivity, R.color.ui_drawer_muted);
+         }
+-        String fullSessionTitle = firstLine + (detail.isEmpty() ? "" : "\n   " + detail);
+-        SpannableString fullSessionTitleStyled = new SpannableString(fullSessionTitle);
+-        fullSessionTitleStyled.setSpan(boldSpan, 0, firstLine.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+-        if (!detail.isEmpty()) {
+-            fullSessionTitleStyled.setSpan(italicSpan, firstLine.length(), fullSessionTitle.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++        if (isCurrent) {
++            titleColor = ContextCompat.getColor(mActivity, R.color.ui_drawer_text);
+         }
+-
+-        sessionTitleView.setText(fullSessionTitleStyled);
+-
+-        boolean sessionRunning = sessionAtRow.isRunning();
+-
+-        if (sessionRunning) {
+-            sessionTitleView.setPaintFlags(sessionTitleView.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
++        sessionStatusView.setText(statusMark);
++        sessionStatusView.setTextColor(statusColor);
++        sessionTitleView.setTextColor(titleColor);
++
++        SpannableStringBuilder detailBuilder = new SpannableStringBuilder();
++        if (!TextUtils.isEmpty(sessionCwd)) {
++            int start = detailBuilder.length();
++            detailBuilder.append(sessionCwd);
++            detailBuilder.setSpan(
++                new ForegroundColorSpan(ContextCompat.getColor(mActivity, R.color.ui_drawer_teal)),
++                start, detailBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++        }
++        if (!TextUtils.isEmpty(sessionTitle) && !sessionTitle.equals(sessionCwd) && !sessionTitle.equals(primaryTitle)) {
++            if (detailBuilder.length() > 0) {
++                int start = detailBuilder.length();
++                detailBuilder.append("  ·  ");
++                detailBuilder.setSpan(
++                    new ForegroundColorSpan(ContextCompat.getColor(mActivity, R.color.ui_drawer_dim)),
++                    start, detailBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++            }
++            int start = detailBuilder.length();
++            detailBuilder.append(sessionTitle);
++            detailBuilder.setSpan(
++                new ForegroundColorSpan(ContextCompat.getColor(mActivity, R.color.ui_drawer_muted)),
++                start, detailBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
++        }
++        if (detailBuilder.length() > 0) {
++            sessionDetailView.setVisibility(View.VISIBLE);
++            sessionDetailView.setText(detailBuilder);
+         } else {
+-            sessionTitleView.setPaintFlags(sessionTitleView.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
++            sessionDetailView.setVisibility(View.GONE);
+         }
+-        int defaultColor = shouldEnableDarkTheme ? Color.WHITE : Color.BLACK;
+-        int color = sessionRunning || sessionAtRow.getExitStatus() == 0 ? defaultColor : Color.RED;
+-        if (isCurrent) color = ContextCompat.getColor(mActivity, R.color.ui_action_text);
+-        sessionTitleView.setTextColor(color);
++
+         return sessionRowView;
+     }
+ 
+diff --git a/app/src/main/res/drawable/current_session.xml b/app/src/main/res/drawable/current_session.xml
+index 90dd2818..d02afd73 100644
+--- a/app/src/main/res/drawable/current_session.xml
++++ b/app/src/main/res/drawable/current_session.xml
+@@ -1,4 +1,9 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+-    <solid android:color="#E0E0E0" />
++<shape xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shape="rectangle">
++    <solid android:color="@color/ui_drawer_surface_selected" />
++    <corners android:radius="14dp" />
++    <stroke
++        android:width="1dp"
++        android:color="@color/ui_drawer_accent" />
+ </shape>
+diff --git a/app/src/main/res/drawable/current_session_black.xml b/app/src/main/res/drawable/current_session_black.xml
+index 6a926499..d02afd73 100644
+--- a/app/src/main/res/drawable/current_session_black.xml
++++ b/app/src/main/res/drawable/current_session_black.xml
+@@ -1,4 +1,9 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+-    <solid android:color="#212325" />
++<shape xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shape="rectangle">
++    <solid android:color="@color/ui_drawer_surface_selected" />
++    <corners android:radius="14dp" />
++    <stroke
++        android:width="1dp"
++        android:color="@color/ui_drawer_accent" />
+ </shape>
+diff --git a/app/src/main/res/drawable/drawer_background.xml b/app/src/main/res/drawable/drawer_background.xml
+new file mode 100644
+index 00000000..71bbf030
+--- /dev/null
++++ b/app/src/main/res/drawable/drawer_background.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android"
++    android:shape="rectangle">
++    <solid android:color="@color/ui_drawer_bg" />
++    <corners
++        android:topRightRadius="24dp"
++        android:bottomRightRadius="24dp" />
++</shape>
+diff --git a/app/src/main/res/drawable/ic_add.xml b/app/src/main/res/drawable/ic_add.xml
+new file mode 100644
+index 00000000..23a1229a
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_add.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
++</vector>
+diff --git a/app/src/main/res/drawable/ic_keyboard.xml b/app/src/main/res/drawable/ic_keyboard.xml
+new file mode 100644
+index 00000000..6592332c
+--- /dev/null
++++ b/app/src/main/res/drawable/ic_keyboard.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M20,5H4c-1.1,0 -1.99,0.9 -1.99,2L2,17c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V7c0,-1.1 -0.9,-2 -2,-2zM11,8h2v2h-2V8zM11,11h2v2h-2v-2zM8,8h2v2H8V8zM8,11h2v2H8v-2zM7,13H5v-2h2v2zM7,10H5V8h2v2zM16,15H8v-2h8v2zM16,12h-2v-2h2v2zM16,10h-2V8h2v2zM19,13h-2v-2h2v2zM19,10h-2V8h2v2z" />
++</vector>
+diff --git a/app/src/main/res/drawable/session_background_black_selected.xml b/app/src/main/res/drawable/session_background_black_selected.xml
+index 25b7506f..211c367f 100644
+--- a/app/src/main/res/drawable/session_background_black_selected.xml
++++ b/app/src/main/res/drawable/session_background_black_selected.xml
+@@ -1,5 +1,6 @@
+ <?xml version="1.0" encoding="utf-8" ?>
+ <selector xmlns:android="http://schemas.android.com/apk/res/android">
+-    <item android:state_activated="true" android:drawable="@drawable/current_session_black"/>
+-    <item android:state_activated="false" android:drawable="@drawable/session_ripple_black"/>
++    <item android:state_activated="true" android:drawable="@drawable/current_session_black" />
++    <item android:state_pressed="true" android:drawable="@drawable/session_ripple_black" />
++    <item android:drawable="@drawable/session_ripple_black" />
+ </selector>
+diff --git a/app/src/main/res/drawable/session_background_selected.xml b/app/src/main/res/drawable/session_background_selected.xml
+index 3db6d6e5..607c27eb 100644
+--- a/app/src/main/res/drawable/session_background_selected.xml
++++ b/app/src/main/res/drawable/session_background_selected.xml
+@@ -1,5 +1,6 @@
+ <?xml version="1.0" encoding="utf-8" ?>
+ <selector xmlns:android="http://schemas.android.com/apk/res/android">
+-    <item android:state_activated="true" android:drawable="@drawable/current_session"/>
+-    <item android:state_activated="false" android:drawable="@drawable/session_ripple"/>
+-</selector>
+\ No newline at end of file
++    <item android:state_activated="true" android:drawable="@drawable/current_session" />
++    <item android:state_pressed="true" android:drawable="@drawable/session_ripple" />
++    <item android:drawable="@drawable/session_ripple" />
++</selector>
+diff --git a/app/src/main/res/drawable/session_ripple.xml b/app/src/main/res/drawable/session_ripple.xml
+index 9c4a1e79..2818d9a1 100644
+--- a/app/src/main/res/drawable/session_ripple.xml
++++ b/app/src/main/res/drawable/session_ripple.xml
+@@ -1,7 +1,16 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <ripple xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:color="@android:color/darker_gray" >
++    android:color="@color/ui_drawer_ripple">
++    <item android:id="@android:id/mask">
++        <shape android:shape="rectangle">
++            <solid android:color="#FFFFFFFF" />
++            <corners android:radius="14dp" />
++        </shape>
++    </item>
+     <item>
+-        <color android:color="@android:color/white" />
++        <shape android:shape="rectangle">
++            <solid android:color="@color/ui_drawer_surface" />
++            <corners android:radius="14dp" />
++        </shape>
+     </item>
+ </ripple>
+diff --git a/app/src/main/res/drawable/session_ripple_black.xml b/app/src/main/res/drawable/session_ripple_black.xml
+index 21423eb5..2818d9a1 100644
+--- a/app/src/main/res/drawable/session_ripple_black.xml
++++ b/app/src/main/res/drawable/session_ripple_black.xml
+@@ -1,7 +1,16 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <ripple xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:color="@android:color/darker_gray" >
++    android:color="@color/ui_drawer_ripple">
++    <item android:id="@android:id/mask">
++        <shape android:shape="rectangle">
++            <solid android:color="#FFFFFFFF" />
++            <corners android:radius="14dp" />
++        </shape>
++    </item>
+     <item>
+-        <color android:color="@android:color/background_dark" />
++        <shape android:shape="rectangle">
++            <solid android:color="@color/ui_drawer_surface" />
++            <corners android:radius="14dp" />
++        </shape>
+     </item>
+ </ripple>
+diff --git a/app/src/main/res/layout/activity_termux.xml b/app/src/main/res/layout/activity_termux.xml
+index 1df24274..ac0f1f92 100644
+--- a/app/src/main/res/layout/activity_termux.xml
++++ b/app/src/main/res/layout/activity_termux.xml
+@@ -35,94 +35,176 @@
+ 
+             <LinearLayout
+                 android:id="@+id/left_drawer"
+-                android:layout_width="240dp"
++                android:layout_width="300dp"
+                 android:layout_height="match_parent"
+                 android:layout_gravity="start"
+-                android:choiceMode="singleChoice"
+-                android:divider="@android:color/transparent"
+-                android:dividerHeight="0dp"
+-                android:descendantFocusability="blocksDescendants"
+-                android:orientation="vertical"
+-                android:background="?attr/termuxActivityDrawerBackground">
++                android:background="@drawable/drawer_background"
++                android:clipToPadding="false"
++                android:elevation="12dp"
++                android:orientation="vertical">
+ 
+                 <LinearLayout
+                     android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+-                    android:orientation="horizontal">
++                    android:gravity="center_vertical"
++                    android:orientation="horizontal"
++                    android:paddingStart="18dp"
++                    android:paddingTop="10dp"
++                    android:paddingEnd="10dp"
++                    android:paddingBottom="8dp">
++
++                    <LinearLayout
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:orientation="vertical">
++
++                        <TextView
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:includeFontPadding="false"
++                            android:letterSpacing="0.04"
++                            android:text="@string/drawer_title"
++                            android:textColor="@color/ui_drawer_accent"
++                            android:textSize="18sp"
++                            android:textStyle="bold" />
++
++                        <TextView
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="2dp"
++                            android:includeFontPadding="false"
++                            android:text="@string/drawer_subtitle"
++                            android:textColor="@color/ui_drawer_muted"
++                            android:textSize="12sp" />
++                    </LinearLayout>
++
+                     <ImageButton
+                         android:id="@+id/settings_button"
+-                        android:layout_width="40dp"
+-                        android:layout_height="40dp"
+-                        android:src="@drawable/ic_settings"
+-                        android:background="@null"
++                        android:layout_width="44dp"
++                        android:layout_height="44dp"
++                        android:background="?attr/selectableItemBackgroundBorderless"
+                         android:contentDescription="@string/action_open_settings"
+-                        app:tint="?attr/termuxActivityDrawerImageTint" />
++                        android:padding="10dp"
++                        android:src="@drawable/ic_settings"
++                        app:tint="@color/ui_drawer_accent" />
+                 </LinearLayout>
+ 
++                <TextView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:letterSpacing="0.14"
++                    android:paddingStart="18dp"
++                    android:paddingTop="8dp"
++                    android:paddingEnd="18dp"
++                    android:paddingBottom="4dp"
++                    android:text="@string/drawer_sessions_label"
++                    android:textColor="@color/ui_drawer_dim"
++                    android:textSize="10sp"
++                    android:textStyle="bold" />
++
+                 <ListView
+                     android:id="@+id/terminal_sessions_list"
+                     android:layout_width="match_parent"
+                     android:layout_height="0dp"
+-                    android:layout_gravity="top"
+                     android:layout_weight="1"
+                     android:choiceMode="singleChoice"
+-                    android:longClickable="true" />
++                    android:clipToPadding="false"
++                    android:divider="@android:color/transparent"
++                    android:dividerHeight="6dp"
++                    android:listSelector="@android:color/transparent"
++                    android:longClickable="true"
++                    android:paddingStart="12dp"
++                    android:paddingTop="2dp"
++                    android:paddingEnd="12dp"
++                    android:paddingBottom="10dp"
++                    android:scrollbarStyle="outsideOverlay"
++                    android:scrollbars="vertical" />
++
++                <TextView
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:letterSpacing="0.14"
++                    android:paddingStart="18dp"
++                    android:paddingTop="2dp"
++                    android:paddingEnd="18dp"
++                    android:paddingBottom="4dp"
++                    android:text="@string/drawer_actions_label"
++                    android:textColor="@color/ui_drawer_dim"
++                    android:textSize="10sp"
++                    android:textStyle="bold" />
+ 
+                 <LinearLayout
+-                    style="?android:attr/buttonBarStyle"
+                     android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+-                    android:orientation="horizontal">
++                    android:orientation="horizontal"
++                    android:paddingStart="12dp"
++                    android:paddingEnd="12dp">
+ 
+                     <com.google.android.material.button.MaterialButton
+                         android:id="@+id/toggle_keyboard_button"
+                         style="@style/TermuxActivity.Drawer.QuickActionButton"
+-                        android:layout_width="match_parent"
++                        android:layout_width="0dp"
+                         android:layout_height="wrap_content"
++                        android:layout_marginEnd="4dp"
+                         android:layout_weight="1"
+-                        android:text="@string/action_toggle_soft_keyboard" />
++                        android:text="@string/drawer_action_keyboard"
++                        app:icon="@drawable/ic_keyboard" />
+ 
+                     <com.google.android.material.button.MaterialButton
+                         android:id="@+id/new_session_button"
+                         style="@style/TermuxActivity.Drawer.QuickActionButton"
+-                        android:layout_width="match_parent"
++                        android:layout_width="0dp"
+                         android:layout_height="wrap_content"
++                        android:layout_marginStart="4dp"
+                         android:layout_weight="1"
+-                        android:text="@string/action_new_session" />
++                        android:text="@string/drawer_action_new_session"
++                        app:icon="@drawable/ic_add" />
+                 </LinearLayout>
+ 
+                 <LinearLayout
+-                    style="?android:attr/buttonBarStyle"
+                     android:layout_width="match_parent"
+                     android:layout_height="wrap_content"
+-                    android:orientation="horizontal">
++                    android:orientation="horizontal"
++                    android:paddingStart="12dp"
++                    android:paddingEnd="12dp">
+ 
+                     <com.google.android.material.button.MaterialButton
+                         android:id="@+id/home_dashboard_button"
+                         style="@style/TermuxActivity.Drawer.QuickActionButton"
+                         android:layout_width="0dp"
+                         android:layout_height="wrap_content"
++                        android:layout_marginEnd="4dp"
+                         android:layout_weight="1"
+-                        app:icon="@drawable/ic_dashboard"
+-                        android:text="@string/action_home_dashboard" />
++                        android:text="@string/action_home_dashboard"
++                        app:icon="@drawable/ic_dashboard" />
+ 
+                     <com.google.android.material.button.MaterialButton
+                         android:id="@+id/update_packages_button"
+                         style="@style/TermuxActivity.Drawer.QuickActionButton"
+                         android:layout_width="0dp"
+                         android:layout_height="wrap_content"
++                        android:layout_marginStart="4dp"
+                         android:layout_weight="1"
+-                        app:icon="@drawable/ic_update"
+-                        android:text="@string/action_update_packages" />
++                        android:text="@string/action_update_packages"
++                        app:icon="@drawable/ic_update" />
++                </LinearLayout>
++
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:orientation="horizontal"
++                    android:paddingStart="12dp"
++                    android:paddingEnd="12dp"
++                    android:paddingBottom="12dp">
+ 
+                     <com.google.android.material.button.MaterialButton
+                         android:id="@+id/command_palette_button"
+                         style="@style/TermuxActivity.Drawer.QuickActionButton"
+-                        android:layout_width="0dp"
++                        android:layout_width="match_parent"
+                         android:layout_height="wrap_content"
+-                        android:layout_weight="1"
+-                        app:icon="@drawable/ic_commands"
+-                        android:text="@string/action_command_palette" />
++                        android:text="@string/action_command_palette"
++                        app:icon="@drawable/ic_commands" />
+                 </LinearLayout>
+             </LinearLayout>
+ 
+diff --git a/app/src/main/res/layout/item_terminal_sessions_list.xml b/app/src/main/res/layout/item_terminal_sessions_list.xml
+index f066bff5..06af8aea 100644
+--- a/app/src/main/res/layout/item_terminal_sessions_list.xml
++++ b/app/src/main/res/layout/item_terminal_sessions_list.xml
+@@ -1,11 +1,67 @@
+-<com.google.android.material.textview.MaterialTextView xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:id="@+id/session_title"
+-    android:layout_width="fill_parent"
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/session_item_root"
++    android:layout_width="match_parent"
+     android:layout_height="wrap_content"
+-    android:minHeight="?android:attr/listPreferredItemHeight"
+     android:background="@drawable/session_background_selected"
+-    android:ellipsize="end"
+-    android:gravity="start|center_vertical"
+-    android:padding="6dip"
+-    android:maxLines="3"
+-    android:textSize="14sp" />
++    android:orientation="vertical"
++    android:paddingStart="14dp"
++    android:paddingTop="11dp"
++    android:paddingEnd="14dp"
++    android:paddingBottom="11dp">
++
++    <LinearLayout
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:gravity="center_vertical"
++        android:orientation="horizontal">
++
++        <TextView
++            android:id="@+id/session_index"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:fontFamily="monospace"
++            android:gravity="end"
++            android:includeFontPadding="false"
++            android:minWidth="18dp"
++            android:text="1"
++            android:textColor="@color/ui_drawer_accent"
++            android:textSize="13sp"
++            android:textStyle="bold" />
++
++        <TextView
++            android:id="@+id/session_title"
++            android:layout_width="0dp"
++            android:layout_height="wrap_content"
++            android:layout_marginStart="10dp"
++            android:layout_marginEnd="6dp"
++            android:layout_weight="1"
++            android:ellipsize="end"
++            android:includeFontPadding="false"
++            android:maxLines="1"
++            android:textColor="@color/ui_drawer_text"
++            android:textSize="15sp"
++            android:textStyle="bold" />
++
++        <TextView
++            android:id="@+id/session_status"
++            android:layout_width="wrap_content"
++            android:layout_height="wrap_content"
++            android:includeFontPadding="false"
++            android:text="●"
++            android:textColor="@color/ui_drawer_green"
++            android:textSize="12sp" />
++    </LinearLayout>
++
++    <TextView
++        android:id="@+id/session_detail"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginStart="28dp"
++        android:layout_marginTop="3dp"
++        android:ellipsize="end"
++        android:includeFontPadding="false"
++        android:maxLines="1"
++        android:textColor="@color/ui_drawer_muted"
++        android:textSize="12sp" />
++</LinearLayout>
+diff --git a/app/src/main/res/values-night/colors.xml b/app/src/main/res/values-night/colors.xml
+index f2c4e3e9..c3d987cc 100644
+--- a/app/src/main/res/values-night/colors.xml
++++ b/app/src/main/res/values-night/colors.xml
+@@ -13,4 +13,21 @@
+     <color name="ui_home_text">#F8FAFC</color>
+     <color name="ui_home_muted">#94A3B8</color>
+     <color name="ui_primary_text">#FFFFFF</color>
++
++    <!-- Drawer / panel lateral (Catppuccin Mocha) -->
++    <color name="ui_drawer_bg">#181825</color>
++    <color name="ui_drawer_surface">#1E1E2E</color>
++    <color name="ui_drawer_surface_selected">#313244</color>
++    <color name="ui_drawer_stroke">#45475A</color>
++    <color name="ui_drawer_accent">#CBA6F7</color>
++    <color name="ui_drawer_text">#CDD6F4</color>
++    <color name="ui_drawer_muted">#A6ADC8</color>
++    <color name="ui_drawer_dim">#6C7086</color>
++    <color name="ui_drawer_green">#A6E3A1</color>
++    <color name="ui_drawer_teal">#94E2D5</color>
++    <color name="ui_drawer_red">#F38BA8</color>
++    <color name="ui_drawer_ripple">#33CBA6F7</color>
++    <color name="ui_drawer_button_bg">#1E1E2E</color>
++    <color name="ui_drawer_button_text">#CDD6F4</color>
++    <color name="ui_drawer_button_icon">#CBA6F7</color>
+ </resources>
+diff --git a/app/src/main/res/values-night/themes.xml b/app/src/main/res/values-night/themes.xml
+index 35356f7d..6f3537f1 100644
+--- a/app/src/main/res/values-night/themes.xml
++++ b/app/src/main/res/values-night/themes.xml
+@@ -27,8 +27,8 @@
+ 
+         <!-- Left drawer. -->
+         <item name="buttonBarButtonStyle">@style/TermuxActivity.Drawer.ButtonBarStyle.Dark</item>
+-        <item name="termuxActivityDrawerBackground">@color/black</item>
+-        <item name="termuxActivityDrawerImageTint">@color/white</item>
++        <item name="termuxActivityDrawerBackground">@color/ui_drawer_bg</item>
++        <item name="termuxActivityDrawerImageTint">@color/ui_drawer_accent</item>
+ 
+         <!-- Extra keys colors. -->
+         <item name="colorAccent">@color/ui_accent</item>
+diff --git a/app/src/main/res/values/colors.xml b/app/src/main/res/values/colors.xml
+index ff1c735d..edae883e 100644
+--- a/app/src/main/res/values/colors.xml
++++ b/app/src/main/res/values/colors.xml
+@@ -13,4 +13,21 @@
+     <color name="ui_home_text">#0F172A</color>
+     <color name="ui_home_muted">#64748B</color>
+     <color name="ui_primary_text">#FFFFFF</color>
++
++    <!-- Drawer / panel lateral (Catppuccin Latte) -->
++    <color name="ui_drawer_bg">#EFF1F5</color>
++    <color name="ui_drawer_surface">#E6E9EF</color>
++    <color name="ui_drawer_surface_selected">#CCD0DA</color>
++    <color name="ui_drawer_stroke">#BCC0CC</color>
++    <color name="ui_drawer_accent">#8839EF</color>
++    <color name="ui_drawer_text">#4C4F69</color>
++    <color name="ui_drawer_muted">#6C6F85</color>
++    <color name="ui_drawer_dim">#9CA0B0</color>
++    <color name="ui_drawer_green">#40A02B</color>
++    <color name="ui_drawer_teal">#179299</color>
++    <color name="ui_drawer_red">#D20F39</color>
++    <color name="ui_drawer_ripple">#338839EF</color>
++    <color name="ui_drawer_button_bg">#E6E9EF</color>
++    <color name="ui_drawer_button_text">#4C4F69</color>
++    <color name="ui_drawer_button_icon">#8839EF</color>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 7deb384f..dafd8de6 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -76,6 +76,12 @@
+     <string name="msg_native_home_disabled">Inicio nativo desactivado</string>
+     <string name="session_name_dashboard">Dashboard</string>
+     <string name="session_name_update">Update</string>
++    <string name="drawer_title">◆ TERMUX</string>
++    <string name="drawer_subtitle">Panel rápido</string>
++    <string name="drawer_sessions_label">SESIONES</string>
++    <string name="drawer_actions_label">ACCIONES</string>
++    <string name="drawer_action_keyboard">Teclado</string>
++    <string name="drawer_action_new_session">Nueva sesión</string>
+ 
+ 
+     <string name="msg_enabling_terminal_toolbar">Enabling Terminal Toolbar</string>
+diff --git a/app/src/main/res/values/styles.xml b/app/src/main/res/values/styles.xml
+index 0914ff4a..bc547038 100644
+--- a/app/src/main/res/values/styles.xml
++++ b/app/src/main/res/values/styles.xml
+@@ -7,19 +7,25 @@
+     </style>
+ 
+     <style name="TermuxActivity.Drawer.QuickActionButton" parent="Widget.MaterialComponents.Button.UnelevatedButton">
+-        <item name="android:textColor">@color/ui_action_text</item>
+-        <item name="backgroundTint">@color/ui_action_bg</item>
+-        <item name="iconTint">@color/ui_action_text</item>
+-        <item name="cornerRadius">18dp</item>
+-        <item name="iconSize">16dp</item>
+-        <item name="iconPadding">2dp</item>
+-        <item name="android:textSize">11sp</item>
++        <item name="android:textColor">@color/ui_drawer_button_text</item>
++        <item name="backgroundTint">@color/ui_drawer_button_bg</item>
++        <item name="iconTint">@color/ui_drawer_button_icon</item>
++        <item name="cornerRadius">14dp</item>
++        <item name="iconSize">18dp</item>
++        <item name="iconPadding">6dp</item>
++        <item name="strokeColor">@color/ui_drawer_stroke</item>
++        <item name="strokeWidth">1dp</item>
++        <item name="rippleColor">@color/ui_drawer_ripple</item>
++        <item name="android:textSize">12sp</item>
+         <item name="android:textAllCaps">false</item>
+-        <item name="android:insetTop">2dp</item>
+-        <item name="android:insetBottom">2dp</item>
+-        <item name="android:paddingLeft">2dp</item>
+-        <item name="android:paddingRight">2dp</item>
++        <item name="android:insetTop">3dp</item>
++        <item name="android:insetBottom">3dp</item>
++        <item name="android:insetLeft">0dp</item>
++        <item name="android:insetRight">0dp</item>
++        <item name="android:paddingLeft">8dp</item>
++        <item name="android:paddingRight">8dp</item>
+         <item name="android:singleLine">true</item>
++        <item name="android:ellipsize">end</item>
+     </style>
+ 
+     <style name="TermuxActivity.Home.PrimaryButton" parent="Widget.MaterialComponents.Button.UnelevatedButton">
+diff --git a/app/src/main/res/values/themes.xml b/app/src/main/res/values/themes.xml
+index 532fffc0..7e3d253a 100644
+--- a/app/src/main/res/values/themes.xml
++++ b/app/src/main/res/values/themes.xml
+@@ -36,8 +36,8 @@
+ 
+         <!-- Left drawer. -->
+         <item name="buttonBarButtonStyle">@style/TermuxActivity.Drawer.ButtonBarStyle.Light</item>
+-        <item name="termuxActivityDrawerBackground">@color/white</item>
+-        <item name="termuxActivityDrawerImageTint">@color/black</item>
++        <item name="termuxActivityDrawerBackground">@color/ui_drawer_bg</item>
++        <item name="termuxActivityDrawerImageTint">@color/ui_drawer_accent</item>
+ 
+         <!-- Extra keys colors. -->
+         <item name="colorAccent">@color/ui_accent</item>

@@ -12,7 +12,7 @@ Guía reproducible y parches autocontenidos para reconstruir una build de **Term
 
 La implementación se aplica sobre `termux/termux-app` `master` en `e2b18af` (que ya incluye Sixel y TIFF), añade primero el contenido del PR `#5238` y encima nuestras capas. No requiere modificar OpenCode ni sus datos. La línea anterior basada en Termux Launcher queda preservada como referencia histórica en el fork privado, pero **esta línea no usa ni vendoriza código de Termux Launcher**.
 
-> **Estado de referencia verificado (2026-12-20):** rama `ime-opencode-official-kitty`, commit `026474dc` (tag `good/ime-kitty-official-1002-026474dc`), build `0.118.3+agent-prompt-wip`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Incluye detección estructural del prompt independiente del agente (Build, Plan, Jailbreak, Shell y personalizados), refresco de estado Termux:API con lock/timeout y prompt de shell con ANSI escapado para Readline. Validaciones previas de dispositivo conservadas: captura pegada desde Gboard → `[Image 1]`; `User_guide.pdf` elegido desde «Adjuntar archivos…» → copia temporal y chip `[PDF 1]`. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
+> **Estado de referencia (2026-12-21):** rama `ime-opencode-official-kitty`, commit `e3441792` (tag `good/ime-kitty-official-1002-e3441792`), build `0.118.3+drawer-wip`, `versionCode 1002`, APK arm64-v8a firmada con la testkey pública de Termux. Sobre `026474dc` añade el rediseño del drawer nativo: panel con paleta Catppuccin Mocha/Latte, cabecera con título y acceso a ajustes, sesión con título y detalle en una línea con elipsis, acciones en rejilla sin truncar y colores unificados con el dashboard de shell. Build local verificada (recursos, DEX, firma y libs nativas); pendiente de validación visual en dispositivo. Validaciones previas conservadas: detección estructural del prompt independiente del agente (Build, Plan, Jailbreak, Shell y personalizados), refresco de estado Termux:API con lock/timeout, prompt de shell con ANSI escapado para Readline, captura pegada desde Gboard → `[Image 1]` y `User_guide.pdf` elegido desde «Adjuntar archivos…» → copia temporal y chip `[PDF 1]`. Ver [docs/REFERENCE_SNAPSHOT.md](docs/REFERENCE_SNAPSHOT.md).
 
 ## Contenido
 
@@ -24,6 +24,7 @@ La implementación se aplica sobre `termux/termux-app` `master` en `e2b18af` (qu
 | [`patches/0004-termux-ime-image-attachments.patch`](patches/0004-termux-ime-image-attachments.patch) | Adjuntos de imágenes desde el portapapeles Android/Gboard: `EditorInfo.contentMimeTypes`, `InputConnection.commitContent` (API 25+), archivo temporal privado, pegado de rutas locales para que OpenCode cree sus adjuntos y espejo IME con `[Image N]`; incluye tests JVM de MIME/magic bytes/chips. |
 | [`patches/0005-termux-ime-file-attachments.patch`](patches/0005-termux-ime-file-attachments.patch) | Opción «Adjuntar archivos…» en el menú More de Termux: selector nativo `ACTION_OPEN_DOCUMENT` con multiselección, copia temporal de compatibles ≤20 MB (imágenes/PDF/SVG/vídeo con `rich_media`) con chips `[Image N]`/`[PDF N]`/`[Video N]`/`[SVG: nombre]`, y rutas reales Android visibles una por línea para incompatibles o >20 MB; incluye resolución de proveedores locales y tests JVM. |
 | [`patches/0006-termux-ime-agent-prompt-shape.patch`](patches/0006-termux-ime-agent-prompt-shape.patch) | Detección del prompt independiente del agente: `ImePromptText` valida forma/indentación/borde en vez de buscar `Build`/`esc`, `TerminalView` delega en esos helpers y añade tests JVM para Build, Plan, Jailbreak, Shell, agentes personalizados y fallback de borde inferior. |
+| [`patches/0007-termux-drawer-catppuccin.patch`](patches/0007-termux-drawer-catppuccin.patch) | Rediseño del drawer nativo: panel de 300dp con fondo redondeado, cabecera `◆ TERMUX` + ajustes, lista de sesiones con índice/estado/ruta y título con elipsis, acciones `Teclado`/`Nueva sesión`/`Inicio`/`Actualizar`/`Comandos` en rejilla con iconos y paleta Catppuccin Mocha (noche) / Latte (día). |
 | [`patches/optional-opencode-media-blocks.patch`](patches/optional-opencode-media-blocks.patch) | Parche opcional de una línea para OpenCode cuando se usa una build de Termux solo con Sixel: thumbnails inline en `blocks` y visor en `auto`. No es necesario en esta build con Kitty. |
 | [`extras/termux-home/`](extras/termux-home/README.md) | Scripts opcionales del shell para el dashboard Termux Home (`~/bin/termux-home.sh`, `termux-dashboard`, `termux-update`), configuración y fragmento de `.bashrc`. |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Espejo IME, pegado compacto, detección de prompt/placeholder, toque, historial, diálogos de búsqueda, dashboard y arquitectura general. |
@@ -78,12 +79,14 @@ git apply --check "$P/patches/0005-termux-ime-file-attachments.patch"
 git apply "$P/patches/0005-termux-ime-file-attachments.patch"
 git apply --check "$P/patches/0006-termux-ime-agent-prompt-shape.patch"
 git apply "$P/patches/0006-termux-ime-agent-prompt-shape.patch"
+git apply --check "$P/patches/0007-termux-drawer-catppuccin.patch"
+git apply "$P/patches/0007-termux-drawer-catppuccin.patch"
 
 git add -A
 git commit -m "feat: official writer + PR 5238 Kitty + IME/dashboard + attachments"
 ```
 
-Los seis parches reproducen exactamente el árbol de la build de referencia `026474dc` (45 archivos, +10590/−193 contra `e2b18af`; parche 0001: 6 archivos del PR; parche 0002: 37 archivos entre app/terminal/shared; parche 0003: 2 workflows; parche 0004: 7 archivos de adjuntos de imágenes; parche 0005: 7 archivos de selector de archivos y rutas reales; parche 0006: 3 archivos de detección de prompt independiente del agente).
+Los siete parches reproducen exactamente el árbol de la build de referencia `e3441792` (54 archivos, +10929/−265 contra `e2b18af`; parche 0001: 6 archivos del PR; parche 0002: 37 archivos entre app/terminal/shared; parche 0003: 2 workflows; parche 0004: 7 archivos de adjuntos de imágenes; parche 0005: 7 archivos de selector de archivos y rutas reales; parche 0006: 3 archivos de detección de prompt independiente del agente; parche 0007: 18 archivos de recursos y adaptador del drawer).
 
 Tests locales (en Termux o Linux):
 
@@ -129,7 +132,7 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `bash scripts/ve
 ## Actualización futura en 3 pasos
 
 1. Actualizar la base a `termux/termux-app` `master`/release nuevo y, si el PR `#5238` todavía no está fusionado, actualizar el parche 0001 al commit/PR vigente (si ya está fusionado en `master`, omitir 0001).
-2. Aplicar `0002-termux-ime-dashboard-official.patch` con `git apply --3way` y resolver conflictos conservando las capas propias: colocaciones Kitty ancladas a filas, cachés, asincronía, base64 en bloque, `DECSET 2026`, IME y dashboard; después aplicar `0004-termux-ime-image-attachments.patch`, `0005-termux-ime-file-attachments.patch` y `0006-termux-ime-agent-prompt-shape.patch` si se quieren los adjuntos, el selector de archivos y la detección de prompt para cualquier agente. Ver [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
+2. Aplicar `0002-termux-ime-dashboard-official.patch` con `git apply --3way` y resolver conflictos conservando las capas propias: colocaciones Kitty ancladas a filas, cachés, asincronía, base64 en bloque, `DECSET 2026`, IME y dashboard; después aplicar `0004-termux-ime-image-attachments.patch`, `0005-termux-ime-file-attachments.patch`, `0006-termux-ime-agent-prompt-shape.patch` y `0007-termux-drawer-catppuccin.patch` si se quieren los adjuntos, el selector de archivos, la detección de prompt para cualquier agente y el drawer rediseñado. Ver [docs/UPSTREAM_UPDATE_PLAYBOOK.md](docs/UPSTREAM_UPDATE_PLAYBOOK.md).
 3. Ejecutar tests locales + CI, verificar APK con `scripts/verify-apk.sh`, actualizar `THIRD_PARTY_NOTICES.md` si cambia la procedencia y probar en dispositivo con la matriz de [docs/BUILD_TEST_VERIFY.md](docs/BUILD_TEST_VERIFY.md).
 
 ## Origen y licencia
