@@ -122,7 +122,7 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 3. Activa **Inicio nativo al abrir** desde `Comandos` o desde el overlay: debe mostrarse el overlay nativo `Termux · Inicio` de inmediato; al desactivarlo debe ocultarse y guardar `show_native_home=false`.
 4. Con el ajuste activado, cierra y reabre Termux: debe mostrarse el overlay nativo; con `Continuar terminal` debe verse la terminal normal.
 5. Botones del drawer `Inicio`, `Actualizar` y `Comandos`: deben abrir dashboard, sesión de actualización (con confirmación si OpenCode está en primer plano) y paleta de comandos respectivamente.
-6. Si instalaste `extras/termux-home/`, prueba `termux-dashboard`, `termux-update --check` y `[e] Espacio`/`[l] Logs`/`[r] Refrescar`/`[1-9]` sesiones recientes; si `sesame-root` está en el `PATH` o en `~/bin/sesame-root`, `[s] Sesame-root` debe ejecutarlo y salir del dashboard, y si falta debe avisar y volver al menú.
+6. Si instalaste `extras/termux-home/`, prueba `termux-dashboard`, `termux-update --check` y `[e] Espacio`/`[l] Logs`/`[r] Refrescar`/`[1-9]` sesiones recientes; si `sesame-root` está en el `PATH` o en `~/bin/sesame-root`, `[s] Sesame-root` debe ejecutarlo y salir del dashboard, y si falta debe avisar y volver al menú. El dashboard debe verse con borde redondeado, paleta pastel (Catppuccin Mocha), acciones en rejilla y sin desbordar el ancho de la terminal (probar al menos a 54 columnas).
 
 ### 6.1 Placeholder de sesión nueva
 

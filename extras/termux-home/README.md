@@ -46,5 +46,8 @@ sesiones vacía.
   duplicadas y cierres prematuros del socket de Termux:API.
   El prompt de dos líneas envuelve todas las secuencias ANSI en `\[...\]` para que Readline
   calcule bien el ancho y no deje restos al navegar por el historial con ↑/↓.
+  La interfaz del dashboard usa paleta Catppuccin Mocha (256 colores), borde redondeado con
+  título, sesiones numeradas con metadatos tenues, acciones rápidas en rejilla y se adapta al
+  ancho de la terminal (se centra en pantallas anchas y evita desbordes en pantallas estrechas).
 - El APK abre el dashboard directamente en el primer arranque cuando **Inicio nativo al abrir**
   está desactivado. Si está activado, muestra el overlay nativo de inicio.
