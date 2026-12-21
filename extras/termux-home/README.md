@@ -36,8 +36,11 @@ sesiones vacía.
   - Repara automáticamente un `chosen_mirrors` que apunte a un destino inexistente
     (como `mirrors/all`) para que `pkg` tampoco recorra los 71 mirrors.
 - `termux-home.sh`: define el prompt de dos líneas, el dashboard (`Enter` terminal, `o` OpenCode,
-  `u` actualizar, `e` espacio, `l` logs, `r` refrescar, `1-9` sesiones recientes) y carga la
-  configuración de `~/.config/termux-home/config.sh` (`TERMUX_HOME_MAX_SESSIONS`).
+  `u` actualizar, `e` espacio, `l` logs, `r` refrescar, `s` Sesame-root, `1-9` sesiones recientes)
+  y carga la configuración de `~/.config/termux-home/config.sh` (`TERMUX_HOME_MAX_SESSIONS`).
+  La tecla `s` es opcional: si `sesame-root` está en el `PATH` o en `~/bin/sesame-root`, lo ejecuta
+  y al terminar sale del dashboard para continuar en la terminal; si no existe, avisa y vuelve al
+  dashboard.
   La batería/IP se cachean 120 s con un único refresco en segundo plano (`status.refresh.lock`)
   y timeout configurable `TERMUX_HOME_STATUS_TIMEOUT` (30 s por defecto) para evitar consultas
   duplicadas y cierres prematuros del socket de Termux:API.

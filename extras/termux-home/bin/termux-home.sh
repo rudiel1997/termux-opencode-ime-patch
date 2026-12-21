@@ -247,8 +247,8 @@ termux_dashboard_render() {
             "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_green" "$_th_reset"
         printf '  %s1-%d%s Sesión   %se%s Espacio   %sl%s Logs\n' \
             "$_th_bg_key" "$count" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset"
-        printf '  %sr%s Refrescar   %sq%s Salir\n' \
-            "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset"
+        printf '  %sr%s Refrescar   %ss%s Sesame-root   %sq%s Salir\n' \
+            "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset" "$_th_bg_key" "$_th_reset"
     fi
 }
 
@@ -302,6 +302,19 @@ termux_dashboard_menu() {
                 printf '\n'
                 _th_refresh_status_cache
                 sleep 1
+                ;;
+            s|S)
+                printf '\n'
+                if command -v sesame-root >/dev/null 2>&1; then
+                    command sesame-root
+                    return $?
+                elif [ -x "$HOME/bin/sesame-root" ]; then
+                    "$HOME/bin/sesame-root"
+                    return $?
+                fi
+                printf '%sNo se encontró sesame-root (PATH o ~/bin/sesame-root).%s\n' "$_th_yellow" "$_th_reset"
+                printf '\n%sPulsa Enter para volver al dashboard...%s' "$_th_dim" "$_th_reset"
+                IFS= read -r _
                 ;;
 
             [1-9])
