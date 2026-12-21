@@ -54,17 +54,35 @@ _th_human_size() {
 
 _TH_CACHE_DIR="$HOME/.cache/termux-home"
 _TH_STATUS_CACHE="$_TH_CACHE_DIR/status"
+_TH_STATUS_LOCK="$_TH_CACHE_DIR/status.refresh.lock"
+_TH_STATUS_TIMEOUT="${TERMUX_HOME_STATUS_TIMEOUT:-30}"
+if ! [[ "$_TH_STATUS_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    _TH_STATUS_TIMEOUT=30
+fi
 
 _th_refresh_status_cache() {
     mkdir -p "$_TH_CACHE_DIR" 2>/dev/null || return 0
+    local lock="$_TH_STATUS_LOCK" now mtime max_age
+    if [ -d "$lock" ]; then
+        now=$(date +%s)
+        mtime=$(stat -c '%Y' "$lock" 2>/dev/null || printf '0')
+        max_age=$((_TH_STATUS_TIMEOUT * 2 + 10))
+        if [ $((now - mtime)) -lt "$max_age" ]; then
+            return 0
+        fi
+        rm -rf "$lock" 2>/dev/null || true
+    fi
+    mkdir "$lock" 2>/dev/null || return 0
+
     local pid
     (
+        trap 'rm -rf "$lock"' EXIT
         local battery="" ip=""
         if command -v termux-battery-status >/dev/null 2>&1; then
-            battery=$(timeout 2 termux-battery-status 2>/dev/null | sed -n 's/.*"percentage": *\([0-9][0-9]*\).*/\1/p' | head -n1)
+            battery=$(timeout "$_TH_STATUS_TIMEOUT" termux-battery-status 2>/dev/null | sed -n 's/.*"percentage": *\([0-9][0-9]*\).*/\1/p' | head -n1)
         fi
         if command -v termux-wifi-connectioninfo >/dev/null 2>&1; then
-            ip=$(timeout 2 termux-wifi-connectioninfo 2>/dev/null | sed -n 's/.*"ip": *"\([0-9.]*\)".*/\1/p' | head -n1)
+            ip=$(timeout "$_TH_STATUS_TIMEOUT" termux-wifi-connectioninfo 2>/dev/null | sed -n 's/.*"ip": *"\([0-9.]*\)".*/\1/p' | head -n1)
         fi
         printf 'battery=%s\nip=%s\nts=%s\n' "$battery" "$ip" "$(date +%s)" > "$_TH_STATUS_CACHE.tmp" 2>/dev/null
         mv -f "$_TH_STATUS_CACHE.tmp" "$_TH_STATUS_CACHE" 2>/dev/null
@@ -380,7 +398,14 @@ _termux_git_prompt() {
         else
             changes=$(git --no-optional-locks -C "$dir" status --porcelain=v1 --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
         fi
-        printf ' %s(%s%s%s%s)' "$_th_dim" "$_th_green" "${branch:-?}" "$([ "${changes:-0}" -gt 0 ] && printf ' %s●%s%s' "$_th_orange" "$changes" "$_th_green")" "$_th_dim"
+        local dim="\[${_th_dim}\]"
+        local green="\[${_th_green}\]"
+        local orange="\[${_th_orange}\]"
+        local change_part=""
+        if [ "${changes:-0}" -gt 0 ]; then
+            change_part=" ${orange}●${green}${changes}"
+        fi
+        printf ' %s(%s%s%s%s)' "$dim" "$green" "${branch:-?}" "$change_part" "$dim"
     fi
 }
 
@@ -394,9 +419,11 @@ _termux_prompt_command() {
     gitpart=$(_termux_git_prompt)
     local status_part=""
     if [ "$status" -ne 0 ]; then
-        status_part="${_th_red} [exit $status]${_th_reset}"
+        status_part=" \[${_th_red}\][exit $status]\[${_th_reset}\]"
     fi
-    PS1="\n${_th_cyan}${dir}${gitpart}${_th_reset} ${_th_dim}${now}${_th_reset}${status_part}\n${_th_green}${_th_bold}❯${_th_reset} "
+    # Readline must know every ANSI color sequence is zero-width; without \[...\]
+    # wrappers it miscounts the prompt width and history navigation leaves old text behind.
+    PS1="\n\[${_th_cyan}\]${dir}${gitpart}\[${_th_reset}\] \[${_th_dim}\]${now}\[${_th_reset}\]${status_part}\n\[${_th_green}\]\[${_th_bold}\]❯\[${_th_reset}\] "
 }
 
 if [ -n "${BASH_VERSION:-}" ]; then

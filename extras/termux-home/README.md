@@ -38,5 +38,10 @@ sesiones vacía.
 - `termux-home.sh`: define el prompt de dos líneas, el dashboard (`Enter` terminal, `o` OpenCode,
   `u` actualizar, `e` espacio, `l` logs, `r` refrescar, `1-9` sesiones recientes) y carga la
   configuración de `~/.config/termux-home/config.sh` (`TERMUX_HOME_MAX_SESSIONS`).
+  La batería/IP se cachean 120 s con un único refresco en segundo plano (`status.refresh.lock`)
+  y timeout configurable `TERMUX_HOME_STATUS_TIMEOUT` (30 s por defecto) para evitar consultas
+  duplicadas y cierres prematuros del socket de Termux:API.
+  El prompt de dos líneas envuelve todas las secuencias ANSI en `\[...\]` para que Readline
+  calcule bien el ancho y no deje restos al navegar por el historial con ↑/↓.
 - El APK abre el dashboard directamente en el primer arranque cuando **Inicio nativo al abrir**
   está desactivado. Si está activado, muestra el overlay nativo de inicio.
