@@ -63,6 +63,10 @@ _TH_STATUS_TIMEOUT="${TERMUX_HOME_STATUS_TIMEOUT:-30}"
 if ! [[ "$_TH_STATUS_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
     _TH_STATUS_TIMEOUT=30
 fi
+_TH_BATTERY_TIMEOUT="${TERMUX_HOME_BATTERY_TIMEOUT:-5}"
+if ! [[ "$_TH_BATTERY_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    _TH_BATTERY_TIMEOUT=5
+fi
 
 _th_refresh_status_cache() {
     mkdir -p "$_TH_CACHE_DIR" 2>/dev/null || return 0
@@ -110,8 +114,14 @@ _th_status_cache_get() {
 }
 
 _th_battery() {
-    local cap
-    cap=$(_th_status_cache_get battery)
+    local cap=""
+    # Consulta en vivo para no mostrar un porcentaje obsoleto de la caché.
+    if command -v termux-battery-status >/dev/null 2>&1; then
+        cap=$(timeout "$_TH_BATTERY_TIMEOUT" termux-battery-status 2>/dev/null | sed -n 's/.*"percentage": *\([0-9][0-9]*\).*/\1/p' | head -n1)
+    fi
+    if [ -z "$cap" ]; then
+        cap=$(_th_status_cache_get battery)
+    fi
     [ -n "$cap" ] && printf '%s%%' "$cap"
 }
 
@@ -124,7 +134,7 @@ _th_update_summary() {
     if [ -r "$stamp" ]; then
         local raw pretty
         raw=$(cat "$stamp" 2>/dev/null)
-        pretty=$(date -d "$raw" '+%d/%m %H:%M' 2>/dev/null || printf '%s' "$raw")
+        pretty=$(date -d "$raw" '+%d/%m %-I:%M %p' 2>/dev/null || printf '%s' "$raw")
         printf '%s' "$pretty"
     else
         printf 'nunca'
@@ -160,7 +170,8 @@ _th_find_sessions() {
         "SELECT id,
                 COALESCE(NULLIF(replace(replace(replace(title, char(9), ' '), char(10), ' '), char(13), ' '), ''), '(sin título)'),
                 COALESCE(NULLIF(directory, ''), '$HOME'),
-                strftime('%d/%m %H:%M', time_updated / 1000, 'unixepoch', 'localtime')
+                strftime('%d/%m ', time_updated / 1000, 'unixepoch', 'localtime') ||
+                ltrim(strftime('%I:%M %p', time_updated / 1000, 'unixepoch', 'localtime'), '0')
          FROM session_v2
          WHERE parent_id IS NULL
          ORDER BY time_updated DESC
@@ -637,7 +648,8 @@ _termux_git_prompt() {
 _termux_prompt_command() {
     local status=$?
     local now
-    printf -v now '%(%H:%M)T' -1
+    printf -v now '%(%I:%M %p)T' -1
+    now="${now#0}"
     local dir
     dir=$(_th_short_path "$PWD")
     local gitpart

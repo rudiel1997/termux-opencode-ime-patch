@@ -41,9 +41,13 @@ sesiones vacía.
   La tecla `s` es opcional: si `sesame-root` está en el `PATH` o en `~/bin/sesame-root`, lo ejecuta
   y al terminar sale del dashboard para continuar en la terminal; si no existe, avisa y vuelve al
   dashboard.
-  La batería/IP se cachean 120 s con un único refresco en segundo plano (`status.refresh.lock`)
-  y timeout configurable `TERMUX_HOME_STATUS_TIMEOUT` (30 s por defecto) para evitar consultas
-  duplicadas y cierres prematuros del socket de Termux:API.
+  La batería se consulta en vivo con `termux-battery-status` (timeout configurable
+  `TERMUX_HOME_BATTERY_TIMEOUT`, 5 s por defecto) y usa la caché solo como respaldo; la IP se
+  cachea 120 s con refresco en segundo plano (`status.refresh.lock`) y timeout configurable
+  `TERMUX_HOME_STATUS_TIMEOUT` (30 s por defecto) para evitar consultas duplicadas y cierres
+  prematuros del socket de Termux:API.
+  Las horas del prompt, de las sesiones y de la última actualización de paquetes usan formato de
+  12 horas (`7:15 PM`).
   El prompt de dos líneas envuelve todas las secuencias ANSI en `\[...\]` para que Readline
   calcule bien el ancho y no deje restos al navegar por el historial con ↑/↓.
   La interfaz del dashboard usa paleta Catppuccin Mocha (256 colores), borde redondeado con
