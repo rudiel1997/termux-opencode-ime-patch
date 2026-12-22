@@ -128,7 +128,7 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
    - la sesión actual aparece como tarjeta redondeada con borde mauve, índice `1`, título `Dashboard` en una sola línea y debajo `~ · …` con elipsis (sin partirse en 3 líneas); con varias sesiones se ven tarjetas separadas y el punto `●`/`○` según estado;
    - las acciones se ven completas y con icono: `Teclado`, `Nueva sesión`, `Inicio`, `Actualizar`, `Comandos` (sin `Actuali…`/`Coman…`); probar clic y pulsación larga en `Teclado` y `Nueva sesión`, y el resto de acciones;
    - cambiar entre modo oscuro/claro y verificar la paleta Catppuccin Mocha/Latte sin texto ilegible.
-8. Si actualizaste `extras/termux-home/`, comprueba que `Batería` coincide con el porcentaje real de la barra de estado (consulta en vivo; pulsa `r` para refrescar) y que las horas de prompt, sesiones y `Paquetes` se muestran en formato de 12 horas (`7:15 PM`).
+8. Si actualizaste `extras/termux-home/`, comprueba que `Batería` coincide con el porcentaje real de la barra de estado (consulta en vivo; pulsa `r` para refrescar) y que las horas de prompt, sesiones y `Últ. actualización` se muestran en formato de 12 horas (`7:15 PM`).
 
 ### 6.1 Placeholder de sesión nueva
 

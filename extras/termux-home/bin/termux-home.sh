@@ -399,8 +399,8 @@ termux_dashboard_render() {
     fi
     _th_plain_row "$oc_colored" "${#oc_plain}" "$inner"
 
-    local pkg_plain="Paquetes ${last_update}"
-    local pkg_colored="${_th_muted}Paquetes${_th_reset} ${_th_yellow}${_th_bold}${last_update}${_th_reset}"
+    local pkg_plain="Últ. actualización ${last_update}"
+    local pkg_colored="${_th_muted}Últ. actualización${_th_reset} ${_th_yellow}${_th_bold}${last_update}${_th_reset}"
     _th_plain_row "$pkg_colored" "${#pkg_plain}" "$inner"
 
     _th_plain_row "" 0 "$inner"
