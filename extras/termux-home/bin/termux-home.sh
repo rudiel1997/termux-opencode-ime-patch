@@ -481,7 +481,8 @@ termux_dashboard_menu() {
             u|U)
                 printf '\n'
                 termux-update
-                return $?
+                printf '\n%sPulsa Enter para volver al dashboard...%s' "$_th_dim" "$_th_reset"
+                IFS= read -r _
                 ;;
             o|O)
                 printf '\n'

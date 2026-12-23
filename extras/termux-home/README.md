@@ -38,6 +38,8 @@ sesiones vacía.
 - `termux-home.sh`: define el prompt de dos líneas, el dashboard (`Enter` terminal, `o` OpenCode,
   `u` actualizar, `e` espacio, `l` logs, `r` refrescar, `s` Sesame-root, `1-9` sesiones recientes)
   y carga la configuración de `~/.config/termux-home/config.sh` (`TERMUX_HOME_MAX_SESSIONS`).
+  Al terminar la opción `u` (actualizar), el dashboard pausa con «Pulsa Enter para volver al
+  dashboard…» y Enter reabre el menú actualizado; `q` sale a la terminal normal.
   La tecla `s` es opcional: si `sesame-root` está en el `PATH` o en `~/bin/sesame-root`, lo ejecuta
   y al terminar sale del dashboard para continuar en la terminal; si no existe, avisa y vuelve al
   dashboard.
