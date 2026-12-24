@@ -62,7 +62,7 @@
 
 La APK previamente validada `termux-ime-opencode-1002-drawer-wip-arm64.apk` (hash `7221a491…7e`), `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (hash `00c0fd25…779d`), `termux-ime-opencode-1002-attach-files-wip-arm64.apk` (hash `4f9d3f01…1a81`), `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
 
-> **Estado de la build `resume-ime-wip`:** compilada localmente, tests 27+229=256 sin fallos, y verificada con `scripts/verify-apk.sh` (badging, ABI arm64-v8a, firma v1+v2 testkey, marcadores DEX nuevos y libs nativas idénticas a la build previa). Pendiente de instalar y validar en dispositivo: (1) apagar pantalla/bloquear y volver a Termux varias veces; (2) escribir hasta el último carácter de un renglón con Gboard y comprobar que al pulsar espacio las sugerencias pasan a la palabra siguiente.
+> **Estado de la build `resume-ime-wip`:** compilada localmente, tests 27+229=256 sin fallos, verificada con `scripts/verify-apk.sh` (badging, ABI arm64-v8a, firma v1+v2 testkey, marcadores DEX nuevos y libs nativas idénticas a la build previa) y **validada por el usuario en dispositivo el 2026-12-24 con OpenCode 2.6.7**: confirmó que (1) tras apagar/bloquear la pantalla y volver a Termux las filas se redibujan completas y (2) al escribir hasta el último carácter de un renglón las sugerencias de Gboard pasan a la palabra siguiente.
 
 Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y `backups/termux-ime-opencode-1002-GOOD-2522c98-arm64.apk`, SHA-256 `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3`.
 
@@ -94,7 +94,7 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 | Pantalla | 1280×2772, densidad 520 |
 | Grid PTY | 60 columnas × 30 filas con teclado visible |
 | Gboard | `com.google.android.inputmethod.latin` `18.6.11.1002251336-release-arm64-v8a` |
-| OpenCode | `2.5.1-3` en la base histórica; entorno actual del fork `2.6.4` |
+| OpenCode | `2.5.1-3` en la base histórica; entorno actual validado `2.6.7` |
 | ADB de pruebas | `192.168.1.218:32877` (inalámbrico; puede desconectarse) |
 
 ## Pruebas reales y mediciones
@@ -148,14 +148,14 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 
 - **Problema observado en captura del usuario:** el drawer de 240dp tenía solo un engranaje suelto, la sesión se partía en 3 líneas (`▸ [1] ● Dashboard` + ruta/título mezclados), usaba fondo negro plano y los botones inferiores `Actualizar`/`Comandos` quedaban truncados (`Actuali…`, `Coman…`) en una fila de tres.
 - **Cambios:** ancho de 300dp, fondo `ui_drawer_bg` con esquinas derechas redondeadas (24dp) y sombra, cabecera `◆ TERMUX` / `Panel rápido` con botón de ajustes de 44dp, etiquetas `SESIONES`/`ACCIONES`, fila de sesión con índice mauve, título en una línea con elipsis, punto de estado y detalle (`~` en teal · título) en una línea, y acciones en rejilla de dos columnas (`Teclado`, `Nueva sesión`, `Inicio`, `Actualizar`) más `Comandos` a ancho completo. Paleta Catppuccin Mocha en `values-night` y Latte en `values`.
-- **Verificación:** `:app:compileDebugJavaWithJavac` y `:app:assembleDebug` correctos; APK `0.118.3+drawer-wip` verificado con badging, firma, recursos `ui_drawer_*`/layout y librerías arm64 idénticas a la build previa. Pendiente de instalar y validar visualmente el drawer en el dispositivo.
+- **Verificación:** `:app:compileDebugJavaWithJavac` y `:app:assembleDebug` correctos; APK `0.118.3+drawer-wip` verificado con badging, firma, recursos `ui_drawer_*`/layout y librerías arm64 idénticas a la build previa. Incluido en la build `resume-ime-wip` validada por el usuario en dispositivo el 2026-12-24.
 
 ### Filas en blanco tras reposo y sugerencias IME al final del renglón (`036ac161`)
 
 - **Capturas del usuario:** (1) al bloquear/apagar la pantalla y volver a Termux, el TUI de OpenCode solo mostraba la fila de pestañas y la línea de estado/prompt; el resto de filas quedaba negro; (2) al escribir hasta el último carácter de un renglón, Gboard seguía sugiriendo formas de la misma palabra (`queda / quedan / quedarán`) en vez de predicciones de la palabra siguiente.
 - **Causa 1:** `TerminalRowCache` marcaba una fila como `valid` pero HWUI puede descartar el display list de un `RenderNode` al liberar recursos gráficos (pantalla apagada/activity detenida). `canvas.drawRenderNode(slot.node)` no dibujaba nada para esas filas hasta que el contenido cambiaba; por eso solo se veían las filas que se re-grababan. **Fix:** incluir `!slot.node.hasDisplayList()` en la condición `changed` para volver a grabar la fila.
 - **Causa 2:** con el prompt llenando exactamente el ancho (p. ej. 43 columnas), el `wrap()` de OpenCode consume el espacio final que provoca el salto. El caret del terminal queda en la celda del final de la fila tanto antes como después del espacio consumido; `visualColumnToOffset()` devolvía el offset anterior al espacio y `syncCursorFromPromptCaret()` movía la selección del espejo de 44 a 43, por lo que Gboard veía el cursor aún dentro de la palabra anterior. **Fix:** `ImePromptText.caretOffsetAtVisualColumn()` conserva el offset preferido si cae dentro de espacios finales consumidos al final de la última fila; `TerminalView` lo usa en `syncCursorFromPromptCaret()`, `verifyExpectedCaret()` y el toque.
-- **Verificación:** test JVM `caretAtConsumedTrailingSpaceOnFullRowStaysAfterSpace` añadido a `ImePromptTextTest`; `:terminal-view:testDebugUnitTest` 27/27, `:terminal-emulator:testDebugUnitTest` 229/229 (256 totales), APK `0.118.3+resume-ime-wip` compilado/verificado con firma, libs nativas y marcadores `caretOffsetAtVisualColumn`/`hasDisplayList`. Pendiente de validación física en dispositivo.
+- **Verificación:** test JVM `caretAtConsumedTrailingSpaceOnFullRowStaysAfterSpace` añadido a `ImePromptTextTest`; `:terminal-view:testDebugUnitTest` 27/27, `:terminal-emulator:testDebugUnitTest` 229/229 (256 totales), APK `0.118.3+resume-ime-wip` compilado/verificado con firma, libs nativas y marcadores `caretOffsetAtVisualColumn`/`hasDisplayList`. **Validación del usuario (2026-12-24, OpenCode 2.6.7):** «funcionó todo perfecto»; confirmadas ambas correcciones (filas completas tras reposo y sugerencias de la palabra siguiente al completar el renglón).
 
 ## Logs de diagnóstico
 

@@ -132,6 +132,8 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 
 ### 6.0.1 Reposo/pantalla apagada y espacio al final del renglón (`036ac161`)
 
+> **Validación registrada por el usuario (2026-12-24):** build `0.118.3+resume-ime-wip` con OpenCode 2.6.7; ambos casos pasaron («funcionó todo perfecto»).
+
 1. **Volver del reposo:** con OpenCode mostrando varias filas de contenido (y repetir con Gboard visible y oculto), bloquea/apaga la pantalla con el botón de encendido, espera ~5–10 s y desbloquea volviendo a Termux. Todas las filas deben redibujarse completas; no debe quedar un bloque negro entre la barra de pestañas y la línea de estado/prompt. Repetir 3 veces y probar también cambiando de app y volviendo.
 2. **Espacio al final exacto del renglón:** en el prompt de OpenCode, escribe hasta que la última palabra termine justo en la última columna útil del renglón (sin que haga salto automático) y pulsa espacio. La barra de Gboard debe pasar a sugerencias de la **palabra siguiente** (no quedarse en `queda / quedan / quedarán` ni formas de la palabra anterior). Continúa escribiendo la siguiente palabra: debe pasar al renglón siguiente y las sugerencias deben actualizarse con normalidad.
 3. Repetir el paso 2 en un renglón intermedio, con palabras con acentos (`acción`, `después`) y tras pulsar Backspace para volver al límite del renglón; probar también tocar al final de la línea y seguir escribiendo. Comprobar que el espejo no pierde el espacio ni duplica texto.
