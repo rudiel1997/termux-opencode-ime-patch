@@ -265,6 +265,54 @@ _th_retro_header() {
     _th_double_rule "╚" "╝" "$inner"
 }
 
+# Cartel grande TERMUX en la parte superior, centrado. Usa bloques Unicode con
+# un color Tokyo Night por letra (cian→azul→violeta→rojo→amarillo→naranja).
+# Hay dos tamaños para no desbordar en terminales estrechas: 47 columnas si la
+# caja mide al menos 47, 35 si mide al menos 35; en anchos menores se omite.
+_th_banner() {
+    local cols="$1" box_w="$2" width margin i r
+    local -a glyphs colors lines row
+    if [ "$box_w" -ge 47 ]; then
+        width=47
+        glyphs=(
+            "███████|  ███  |  ███  |  ███  |  ███  "
+            "███████|██     |██████ |██     |███████"
+            "██████ |██   ██|██████ |██  ██ |██   ██"
+            "██   ██|███ ███|██ █ ██|██   ██|██   ██"
+            "██   ██|██   ██|██   ██|██   ██| █████ "
+            "██   ██| ██ ██ |  ███  | ██ ██ |██   ██"
+        )
+    elif [ "$box_w" -ge 35 ]; then
+        width=35
+        glyphs=(
+            "█████|  █  |  █  |  █  |  █  "
+            "█████|█    |████ |█    |█████"
+            "████ |█  █ |████ |█  █ |█  █ "
+            "█   █|██ ██|█ █ █|█   █|█   █"
+            "█   █|█   █|█   █|█   █| ███ "
+            "█   █| █ █ |  █  | █ █ |█   █"
+        )
+    else
+        return 0
+    fi
+
+    margin=$(( (cols - width) / 2 ))
+    [ "$margin" -lt 0 ] && margin=0
+    colors=("$_th_cyan" "$_th_blue" "$_th_magenta" "$_th_red" "$_th_yellow" "$_th_orange")
+    lines=("" "" "" "" "")
+    for ((i=0; i<6; i++)); do
+        IFS='|' read -r -a row <<< "${glyphs[$i]}"
+        for ((r=0; r<5; r++)); do
+            lines[r]+="${colors[$i]}${row[$r]}"
+            [ "$i" -lt 5 ] && lines[r]+=" "
+        done
+    done
+    for ((r=0; r<5; r++)); do
+        printf '%*s%s%s\n' "$margin" "" "${lines[$r]}" "$_th_reset"
+    done
+    printf '\n'
+}
+
 _th_retro_actions() {
     local inner="$1"
     local -a keys=("Enter" "o" "u" "1-5" "e" "l" "r" "s" "q")
@@ -362,6 +410,7 @@ termux_dashboard_render() {
     [ "$_TH_DASH_MARGIN" -lt 0 ] && _TH_DASH_MARGIN=0
 
     printf '\n'
+    _th_banner "$cols" "$box_w"
     _th_retro_header "$box_w" "$model" "$android"
     _th_plain_row "" 0 "$inner"
 

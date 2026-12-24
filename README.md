@@ -121,7 +121,7 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `bash scripts/ve
 
 - Con **Inicio nativo al abrir** desactivado (`show_native_home=false` en `termux_home_options`), el primer arranque crea la sesión inicial ejecutando directamente el dashboard (`termux_dashboard_menu; exec bash -i`), sin mostrar el MOTD/prompt nativo de login. Con el ajuste activado se muestra el overlay nativo de inicio.
 - La app añade botones de drawer (`Inicio`, `Actualizar`, `Comandos`), paleta de comandos, actualización en sesión nueva con confirmación si OpenCode está en primer plano, overlay nativo con toggle inmediato, lista de sesiones y teclas extra contextuales (`DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`).
-- Los scripts del dashboard de shell y el prompt están en [`extras/termux-home/`](extras/termux-home/README.md). Sin esos scripts, el botón `Inicio`/primer arranque abrirá la sesión pero no encontrará `termux_dashboard_menu`; instálalos si quieres el dashboard completo. La configuración por defecto de `extra-keys`/`extra-keys-shell` se mantiene en una sola fila.
+- Los scripts del dashboard de shell y el prompt están en [`extras/termux-home/`](extras/termux-home/README.md). Sin esos scripts, el botón `Inicio`/primer arranque abrirá la sesión pero no encontrará `termux_dashboard_menu`; instálalos si quieres el dashboard completo. El dashboard de shell muestra un cartel grande `TERMUX` centrado sobre la cabecera de doble línea. La configuración por defecto de `extra-keys`/`extra-keys-shell` se mantiene en una sola fila.
 
 ## Reglas de oro para actualizar Termux sin romper la instalación
 
