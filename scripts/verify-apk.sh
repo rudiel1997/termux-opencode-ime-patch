@@ -54,7 +54,7 @@ fi
 echo "signer cert OK: $CERT"
 
 echo "== IME + dashboard + Kitty renderer/layer code in DEX =="
-for marker in isPromptPlaceholderLine mHiddenPromptUi findPastedTokens findPromptBorderPrefix isPromptShapeAt openDashboardSession session_detail KittyImageCache KittyPlacement TerminalRowCache readImageBytes ImeImageAttachment ImagePasteBridge Api25ImageContent AndroidFilePathResolver enqueuePickedFiles attachFilesFromPicker; do
+for marker in isPromptPlaceholderLine mHiddenPromptUi findPastedTokens findPromptBorderPrefix isPromptShapeAt caretOffsetAtVisualColumn openDashboardSession session_detail KittyImageCache KittyPlacement TerminalRowCache readImageBytes ImeImageAttachment ImagePasteBridge Api25ImageContent AndroidFilePathResolver enqueuePickedFiles attachFilesFromPicker hasDisplayList; do
   if unzip -p "$APK" 'classes*.dex' 2>/dev/null | grep -a "$marker" >/dev/null; then
     echo "OK: $marker found in DEX"
   else

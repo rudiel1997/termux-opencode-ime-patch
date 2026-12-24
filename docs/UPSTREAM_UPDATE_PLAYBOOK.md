@@ -90,7 +90,9 @@ git apply --check /ruta/a/termux-opencode-ime-patch/patches/0006-termux-ime-agen
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0006-termux-ime-agent-prompt-shape.patch
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0007-termux-drawer-catppuccin.patch
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0007-termux-drawer-catppuccin.patch
-git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt + drawer"
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0008-termux-resume-rowcache-ime-wrap-caret.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0008-termux-resume-rowcache-ime-wrap-caret.patch
+git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt + drawer + resume/wrap fixes"
 ```
 
 Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
@@ -203,6 +205,11 @@ Conserva íntegras las piezas del espejo IME:
   - `item_terminal_sessions_list.xml`: `session_index`, `session_title`, `session_status`, `session_detail`; una línea de título y una de detalle con `ellipsize="end"`.
   - `TermuxSessionsListViewController.java`: `setBackground` según tema día/noche, `setActivated(isCurrent)`, colores `ui_drawer_*`, estado `●`/`○` y detalle con spans (`ForegroundColorSpan` teal/tenue/dim); mantiene clic y pulsación larga.
   - `styles.xml`: `TermuxActivity.Drawer.QuickActionButton` con `backgroundTint`/`textColor`/`iconTint` de `ui_drawer_*`, radio 14dp, borde 1dp `ui_drawer_stroke` y ripple `ui_drawer_ripple`.
+- **Reanudación y caret IME en límite de renglón (capa `0008-termux-resume-rowcache-ime-wrap-caret.patch`)**:
+  - `TerminalRowCache.java`: re-graba si `!slot.node.hasDisplayList()` (HWUI descarta display lists al liberar recursos gráficos en reposo).
+  - `ImePromptText.java`: `caretOffsetAtVisualColumn()` conserva el caret dentro de espacios finales consumidos al final de la última fila del layout.
+  - `TerminalView.java`: usa `caretOffsetAtVisualColumn()` en resync, verificación de caret y toque.
+  - `ImePromptTextTest.java`: test de regresión de fila completa + espacio consumido.
 - `TermuxTerminalViewClient.java` y `TermuxTerminalSessionActivityClient.java`: el pegado llama `mActivity.getTerminalView().pasteText(text)` (no `mEmulator.paste` directo). `addToolSession()` abre dashboard/update en sesión nueva.
 - `TermuxSessionsListViewController.java`, `TermuxTerminalExtraKeys.java`: lista con estado/acción, layouts contextuales (`extra-keys`/`extra-keys-shell`), claves `DASHBOARD`, `UPDATE`, `COMMANDS`, `PASTE`, `DRAWER`, `SCROLL`, y recarga solo si cambia la matriz.
 - `termux-shared`: `ExtraKeysConstants` (alias especiales), `TermuxPropertyConstants`/`TermuxSharedProperties` (`extra-keys-shell` y su valor por defecto).
@@ -211,7 +218,7 @@ Conserva íntegras las piezas del espejo IME:
 ### Tests y CI
 
 - `terminal-emulator/src/test`: `KittyGraphicsTest` (protocolo + splits + bulk), `KittyPlacementLayerTest` (anclaje/scroll/borrado/clear), `DecSetTest` (2026 reset, timeout, DECRQM), más el resto de la suite oficial. Referencia actual: **229 tests** en `terminal-emulator`.
-- `terminal-view/src/test`: `ImePromptTextTest` (17 tests) e `ImeImageAttachmentTest` (9 tests), **26 tests** en total.
+- `terminal-view/src/test`: `ImePromptTextTest` (18 tests) e `ImeImageAttachmentTest` (9 tests), **27 tests** en total. Total local junto a `terminal-emulator`: **256 tests**.
 - Workflows: rama `ime-opencode-official-kitty`, draft `ime-opencode-1002-official-kitty-test`; si cambia el nombre de rama o `versionCode`, actualiza `debug_build.yml`, `run_tests.yml` y `scripts/verify-apk.sh`.
 - Firma: **no cambies** `signingConfigs.debug` (`testkey_untrusted.jks`, SHA-256 `b6da0148…48ee5e1`).
 
@@ -247,12 +254,12 @@ bash scripts/verify-apk.sh /ruta/al/termux-app_..._arm64-v8a.apk 1002
 
 Debe comprobar `com.termux`, `versionCode 1002`, `arm64-v8a`, firma v1+v2 con el certificado testkey, y presencia en DEX de:
 
-- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `openDashboardSession`, `session_detail`;
-- Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`;
+- IME/dashboard: `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `caretOffsetAtVisualColumn`, `openDashboardSession`, `session_detail`;
+- Kitty/rendimiento: `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `hasDisplayList`;
 - Adjuntos de imágenes: `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`;
 - Selector de archivos: `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`.
 
-Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk` (o nombre equivalente; SHA-256 de referencia `7221a491705659f21f1d88220edb6f8c4d4b4cabc260b50cb4dd1e58c93f82e7`), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
+Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-resume-ime-wip-arm64.apk` (o nombre equivalente; SHA-256 de referencia `fa876a78d2e5daed2e1de653d78bb40005557c3ac36c2cbe6cd968cea2a9807e`), borra el draft release de prueba si se usó (`gh release delete ime-opencode-1002-official-kitty-test -R <repo> --yes`) y limpia temporales.
 
 > En Termux/arm64 el NDK precompilado es `linux-x86_64` y no puede ejecutarse. Para builds locales que solo cambian Java/recursos, parte de las librerías `lib/arm64-v8a/*.so` de un APK anterior, colócalas en `app/src/main/jniLibs/arm64-v8a/`, ejecuta `:app:assembleDebug` excluyendo las tareas `configureNdkBuildDebug[*]`/`buildNdkBuildDebug[*]` de `:app`, `:terminal-emulator` y `:termux-shared`, y retira `jniLibs` del árbol de trabajo antes de commitear. Verifica que el APK conserve `lib/arm64-v8a/` y que el SHA de cada `.so` coincida con el APK de referencia. En CI Linux normal no hace falta este rodeo.
 
@@ -264,9 +271,10 @@ Copia solo el APK final a `/sdcard/Download/termux-ime-opencode-1002-drawer-wip-
    adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
    P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
    adb exec-out cat "$P" | sha256sum
-   sha256sum /sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk
+   sha256sum /sdcard/Download/termux-ime-opencode-1002-resume-ime-wip-arm64.apk
    ```
 3. Ejecuta la matriz de pruebas de [BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md), en especial:
+   - reposo/pantalla apagada y vuelta a Termux (filas completas, sin bloque negro) y espacio al final exacto del renglón (predicciones de la palabra siguiente);
    - drawer nativo rediseñado: cabecera, tarjeta de sesión sin cortes raros, botones completos, modo día/noche y acciones;
    - primer arranque con `show_native_home=false`, overlay nativo, drawer, actualizar y comandos;
    - placeholder, `/models` + `Search`, escritura/borrado/sugerencias con Gboard;
@@ -311,9 +319,14 @@ git diff <commit-antes-de-0006>..<commit-antes-de-0007> -- \
   > patches/0006-termux-ime-agent-prompt-shape.patch
 
 # 0007: rediseño del drawer nativo con paleta Catppuccin (encima de 0006)
-git diff <commit-antes-de-0007>..HEAD -- \
+git diff <commit-antes-de-0007>..<commit-antes-de-0008> -- \
   app terminal-emulator terminal-view termux-shared \
   > patches/0007-termux-drawer-catppuccin.patch
+
+# 0008: filas tras reposo y caret IME tras espacio consumido en el límite del renglón (encima de 0007)
+git diff <commit-antes-de-0008>..HEAD -- \
+  app terminal-emulator terminal-view termux-shared \
+  > patches/0008-termux-resume-rowcache-ime-wrap-caret.patch
 ```
 
-Comprueba en un checkout limpio que los siete aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.
+Comprueba en un checkout limpio que los ocho aplican en orden (`git apply --check`) y que el árbol resultante coincide con tu rama. Si el PR ya está fusionado, puedes combinar 0001+0002 en un único parche de implementación o mantener 0002 separado y documentar que 0001 ya no aplica.

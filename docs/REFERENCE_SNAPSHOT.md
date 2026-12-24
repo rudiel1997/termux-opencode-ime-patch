@@ -4,9 +4,10 @@
 
 - Repo de trabajo privado: `rudiel1997/termux-sixel-arm64` (público de documentación/parches: `rudiel1997/termux-opencode-ime-patch`).
 - Rama activa: `ime-opencode-official-kitty`.
-- Commit de referencia: `e34417928a40d2b9369d95909b095400c4b60aed` (`style(drawer): modernize side drawer with Catppuccin palette`).
+- Commit de referencia: `036ac1610e1e8a235cc2be6abe7b417133bf2f0d` (`fix(view): restore cached rows after resume and preserve IME caret after wrapped space`).
 - Tags de referencia:
-  - `good/ime-kitty-official-1002-e3441792` → `e3441792` (esta línea; añade el rediseño Catppuccin del drawer nativo sobre `026474dc`).
+  - `good/ime-kitty-official-1002-036ac161` → `036ac161` (esta línea; corrige filas en blanco tras reposo y caret IME tras espacio consumido en el límite del renglón sobre `e3441792`).
+  - `good/ime-kitty-official-1002-e3441792` → `e3441792` (referencia previa, preservada; rediseño Catppuccin del drawer nativo).
   - `good/ime-kitty-official-1002-026474dc` → `026474dc` (referencia previa, preservada; detección de prompt independiente del agente).
   - `good/ime-kitty-official-1002-9abc29c0` → `9abc29c0` (referencia previa, preservada; renderer oficial + PR `#5238` + IME/Gboard/dashboard + adjuntos de imágenes + selector de archivos).
   - `good/ime-kitty-official-1002-c3a1f18` → `c3a1f18f` (referencia previa con adjuntos de imágenes por portapapeles, preservada).
@@ -27,7 +28,8 @@
   - `9abc29c0` opción «Adjuntar archivos…» en el menú More: selector nativo múltiple, copia temporal de compatibles ≤20 MB, rutas reales Android para incompatibles o >20 MB y espejo de chips PDF/Video/SVG.
   - `026474dc` detección estructural del prompt para cualquier agente: valida borde/footer/indentación en `ImePromptText` en lugar de buscar `Build`/`esc`, corrigiendo el reset tras enviar y el cambio de pestaña con Jailbreak, Plan, Shell o agentes personalizados.
   - `e3441792` rediseño del drawer nativo con paleta Catppuccin Mocha/Latte: panel de 300dp con esquinas redondeadas y sombra, cabecera `◆ TERMUX` + engranaje de ajustes, lista de sesiones con índice, punto de estado y detalle con elipsis, y acciones en rejilla con iconos y etiquetas completas.
-- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `e3441792`):
+  - `036ac161` dos correcciones: `TerminalRowCache` re-graba las filas cuyo `RenderNode` perdió el display list al liberarse los recursos gráficos (pantalla apagada/reposo) y `ImePromptText.caretOffsetAtVisualColumn` conserva el caret del espejo después de un espacio consumido por el wrap en el límite del renglón, evitando que Gboard repita las sugerencias de la palabra anterior.
+- Parches contra `e2b18af` (aplican en orden y reproducen exactamente el árbol `036ac161`):
   - `patches/0001-termux-kitty-graphics-pr5238.patch` (6 archivos, +3440/−45): base Kitty del PR `#5238`.
   - `patches/0002-termux-ime-dashboard-official.patch` (37 archivos, +5285/−52): capas propias de renderizado/rendimiento, IME/Gboard, correcciones de teclas extra y dashboard.
   - `patches/0003-ci-official-kitty-build.patch` (2 archivos, +27/−0): workflows `debug_build.yml` y `run_tests.yml`.
@@ -35,31 +37,32 @@
   - `patches/0005-termux-ime-file-attachments.patch` (7 archivos, +895/−48): selector `ACTION_OPEN_DOCUMENT`, `AndroidFilePathResolver`, ampliación de `ImagePasteBridge`/`ImeImageAttachment`/`TerminalView`, textos y tests.
   - `patches/0006-termux-ime-agent-prompt-shape.patch` (3 archivos, +164/−36): helpers geométricos en `ImePromptText`, delegación en `TerminalView` y tests para agentes distintos de Build.
   - `patches/0007-termux-drawer-catppuccin.patch` (18 archivos, +376/−109): layout del drawer y de la fila de sesión, adaptador `TermuxSessionsListViewController`, colores `ui_drawer_*` día/noche, estilos/temas, shapes de sesión y fondo del panel, iconos `ic_keyboard`/`ic_add` y textos del drawer.
+  - `patches/0008-termux-resume-rowcache-ime-wrap-caret.patch` (4 archivos, +76/−7): `TerminalRowCache` comprueba `RenderNode.hasDisplayList()`, `ImePromptText.caretOffsetAtVisualColumn` mapea el caret en el límite de fila con espacios consumidos, `TerminalView` lo usa en resync/verificación/toque y `ImePromptTextTest` añade el caso de regresión.
 - Scripts opcionales de dashboard de shell: `extras/termux-home/`.
 
 ## APK de referencia
 
 | Campo | Valor |
 |---|---|
-| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-drawer-wip-arm64.apk` |
-| SHA-256 | `7221a491705659f21f1d88220edb6f8c4d4b4cabc260b50cb4dd1e58c93f82e7` |
-| Tamaño | `38,583,045` bytes |
+| Archivo final | `/sdcard/Download/termux-ime-opencode-1002-resume-ime-wip-arm64.apk` |
+| SHA-256 | `fa876a78d2e5daed2e1de653d78bb40005557c3ac36c2cbe6cd968cea2a9807e` |
+| Tamaño | `38,583,148` bytes |
 | package | `com.termux` |
 | versionCode | `1002` |
-| versionName | `0.118.3+drawer-wip` |
+| versionName | `0.118.3+resume-ime-wip` |
 | ABI | `arm64-v8a` (única en `lib/`) |
 | Firma | v1+v2 verificada (certificado testkey; empaquetado debug de Termux) |
 | Certificado SHA-256 | `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Firma | testkey pública de Termux (`testkey_untrusted.jks`) |
-| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`, `findPromptBorderPrefix`, `isPromptShapeAt`, `session_detail` presentes |
+| Código en DEX | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `openDashboardSession`, `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes`, `ImeImageAttachment`, `ImagePasteBridge`, `Api25ImageContent`, `AndroidFilePathResolver`, `enqueuePickedFiles`, `attachFilesFromPicker`, `findPromptBorderPrefix`, `isPromptShapeAt`, `session_detail`, `caretOffsetAtVisualColumn`, `hasDisplayList` presentes |
 | Recursos nuevos | `drawer_title`, `drawer_subtitle`, `drawer_sessions_label`, `drawer_actions_label`, `drawer_action_keyboard`, `drawer_action_new_session`, colores `ui_drawer_*`, `drawer_background`, `ic_keyboard`, `ic_add` |
 | Actividad de inicio | `com.termux.app.TermuxActivity` (sin Termux Launcher) |
 | Draft release de prueba | no usado en esta build local (el run de CI histórico es de `714e216f`) |
-| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-drawer-wip-arm64.apk` |
+| Copia de respaldo | `/data/data/com.termux/files/home/backups/termux-ime-opencode-1002-resume-ime-wip-arm64.apk` |
 
-La APK previamente validada `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (hash `00c0fd25…779d`), `termux-ime-opencode-1002-attach-files-wip-arm64.apk` (hash `4f9d3f01…1a81`), `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
+La APK previamente validada `termux-ime-opencode-1002-drawer-wip-arm64.apk` (hash `7221a491…7e`), `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk` (hash `00c0fd25…779d`), `termux-ime-opencode-1002-attach-files-wip-arm64.apk` (hash `4f9d3f01…1a81`), `termux-ime-opencode-1002-image-paste-wip-arm64.apk` (hash `34924ea0…dee5`) y las referencias `714e216f`/`d537fc6b` permanecen en `/data/data/com.termux/files/home/backups/`.
 
-> **Estado de la build `drawer-wip`:** compilada localmente y verificada con `scripts/verify-apk.sh` (badging, ABI arm64-v8a, firma v1+v2 testkey, marcadores DEX y libs nativas idénticas a la build previa). Aún no está instalada ni validada visualmente en el dispositivo; al instalarla, revisar el drawer en [docs/BUILD_TEST_VERIFY.md](BUILD_TEST_VERIFY.md) sección 6.0 y confirmar el resultado.
+> **Estado de la build `resume-ime-wip`:** compilada localmente, tests 27+229=256 sin fallos, y verificada con `scripts/verify-apk.sh` (badging, ABI arm64-v8a, firma v1+v2 testkey, marcadores DEX nuevos y libs nativas idénticas a la build previa). Pendiente de instalar y validar en dispositivo: (1) apagar pantalla/bloquear y volver a Termux varias veces; (2) escribir hasta el último carácter de un renglón con Gboard y comprobar que al pulsar espacio las sugerencias pasan a la palabra siguiente.
 
 Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y `backups/termux-ime-opencode-1002-GOOD-2522c98-arm64.apk`, SHA-256 `b32ba7dab7213c8bb5c405c93cb0134f50ccbf0a8306c8f1874b51745da5f1c3`.
 
@@ -68,11 +71,11 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 ## Tests y CI
 
 - Local (Termux):
-  - `:terminal-view:testDebugUnitTest`: **26 tests** (`ImePromptTextTest` 17 + `ImeImageAttachmentTest` 9), 0 fallos.
+  - `:terminal-view:testDebugUnitTest`: **27 tests** (`ImePromptTextTest` 18 + `ImeImageAttachmentTest` 9), 0 fallos.
   - `:terminal-emulator:testDebugUnitTest`: **229 tests** (`KittyGraphicsTest`, `KittyPlacementLayerTest`, `DecSetTest` y suite oficial), 0 fallos.
-  - Total local: **255 tests, 0 fallos**.
+  - Total local: **256 tests, 0 fallos**.
   - `:app:compileDebugJavaWithJavac` correcto con `-Pandroid.aapt2FromMavenOverride=/data/data/com.termux/files/usr/bin/aapt2`; la suite `:app:testDebugUnitTest` no corre en Termux/arm64 por el `aapt2` Linux x86_64.
-- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc` y `e3441792` aún no tienen run de CI propio):
+- CI Linux (referencia histórica `714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc`, `e3441792` y `036ac161` aún no tienen run de CI propio):
   - Build push (`ime-opencode-official-kitty`): run `50519908403` — success (`apt-android-7` y `apt-android-5`).
   - Unit tests push: run `50519908367` — success (incluye `:app:testDebugUnitTest`).
 - Cobertura nueva relevante:
@@ -80,7 +83,7 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
   - `KittyPlacementLayerTest`: anclaje a fila al hacer scroll, borrado y limpieza de placements.
   - `DecSetTest`: `?2026h/l`, `DECRQM ?2026$p`, timeout y reset.
   - `ImeImageAttachmentTest`: MIME aceptados y alias, extensión por magic bytes PNG/JPEG/GIF/WebP/AVIF, fallback a MIME declarado, clasificación de archivos del selector (imágenes/PDF/SVG/vídeo con `rich_media`), saneado de nombres temporales, numeración independiente de chips `[Image N]`/`[PDF N]`/`[Video N]` y etiquetas `[SVG: nombre]`.
-  - `ImePromptTextTest`: añade 2 tests de forma de prompt/footer/borde para Build, Plan, Jailbreak, Shell, agentes personalizados, popup y transcripción; total 17 tests en la clase.
+  - `ImePromptTextTest`: añade 2 tests de forma de prompt/footer/borde para Build, Plan, Jailbreak, Shell, agentes personalizados, popup y transcripción; total 17 tests en la clase; `036ac161` añade `caretAtConsumedTrailingSpaceOnFullRowStaysAfterSpace` (18 en total).
 
 ## Dispositivo de pruebas
 
@@ -147,6 +150,13 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - **Cambios:** ancho de 300dp, fondo `ui_drawer_bg` con esquinas derechas redondeadas (24dp) y sombra, cabecera `◆ TERMUX` / `Panel rápido` con botón de ajustes de 44dp, etiquetas `SESIONES`/`ACCIONES`, fila de sesión con índice mauve, título en una línea con elipsis, punto de estado y detalle (`~` en teal · título) en una línea, y acciones en rejilla de dos columnas (`Teclado`, `Nueva sesión`, `Inicio`, `Actualizar`) más `Comandos` a ancho completo. Paleta Catppuccin Mocha en `values-night` y Latte en `values`.
 - **Verificación:** `:app:compileDebugJavaWithJavac` y `:app:assembleDebug` correctos; APK `0.118.3+drawer-wip` verificado con badging, firma, recursos `ui_drawer_*`/layout y librerías arm64 idénticas a la build previa. Pendiente de instalar y validar visualmente el drawer en el dispositivo.
 
+### Filas en blanco tras reposo y sugerencias IME al final del renglón (`036ac161`)
+
+- **Capturas del usuario:** (1) al bloquear/apagar la pantalla y volver a Termux, el TUI de OpenCode solo mostraba la fila de pestañas y la línea de estado/prompt; el resto de filas quedaba negro; (2) al escribir hasta el último carácter de un renglón, Gboard seguía sugiriendo formas de la misma palabra (`queda / quedan / quedarán`) en vez de predicciones de la palabra siguiente.
+- **Causa 1:** `TerminalRowCache` marcaba una fila como `valid` pero HWUI puede descartar el display list de un `RenderNode` al liberar recursos gráficos (pantalla apagada/activity detenida). `canvas.drawRenderNode(slot.node)` no dibujaba nada para esas filas hasta que el contenido cambiaba; por eso solo se veían las filas que se re-grababan. **Fix:** incluir `!slot.node.hasDisplayList()` en la condición `changed` para volver a grabar la fila.
+- **Causa 2:** con el prompt llenando exactamente el ancho (p. ej. 43 columnas), el `wrap()` de OpenCode consume el espacio final que provoca el salto. El caret del terminal queda en la celda del final de la fila tanto antes como después del espacio consumido; `visualColumnToOffset()` devolvía el offset anterior al espacio y `syncCursorFromPromptCaret()` movía la selección del espejo de 44 a 43, por lo que Gboard veía el cursor aún dentro de la palabra anterior. **Fix:** `ImePromptText.caretOffsetAtVisualColumn()` conserva el offset preferido si cae dentro de espacios finales consumidos al final de la última fila; `TerminalView` lo usa en `syncCursorFromPromptCaret()`, `verifyExpectedCaret()` y el toque.
+- **Verificación:** test JVM `caretAtConsumedTrailingSpaceOnFullRowStaysAfterSpace` añadido a `ImePromptTextTest`; `:terminal-view:testDebugUnitTest` 27/27, `:terminal-emulator:testDebugUnitTest` 229/229 (256 totales), APK `0.118.3+resume-ime-wip` compilado/verificado con firma, libs nativas y marcadores `caretOffsetAtVisualColumn`/`hasDisplayList`. Pendiente de validación física en dispositivo.
+
 ## Logs de diagnóstico
 
 - `terminal_view_key_logging_enabled` ausente/false por defecto.
@@ -158,9 +168,9 @@ Build histórica preservada (Launcher, no tocar): `/sdcard/Download/termux-ime-o
 - **Kitty oficial en evolución:** el PR `#5238` sigue abierto. Un commit nuevo del PR puede cambiar `KittyImage`/`TerminalBitmap`/`TerminalEmulator`; actualizar el parche 0001 desde el PR y reaplicar 0002 con `--3way` según [UPSTREAM_UPDATE_PLAYBOOK.md](UPSTREAM_UPDATE_PLAYBOOK.md). Si se fusiona en `master`, omitir 0001 y adaptar 0002.
 - **Capa de placements:** asume que OpenTUI coloca con `i`, `c` y `r` explícitos; los placements sin esa rejilla caen al camino de celdas del PR. `X`/`Y` subcelda y `U` placeholders Unicode no están soportados (se ignoran como en el PR). El hold `DECSET 2026` tiene timeout de 150 ms para no congelar la pantalla si el cliente no resetea.
 - **Caché de imágenes:** la huella de contenido es FNV muestreada (32×128 bytes) + longitud/dimensiones; colisión prácticamente despreciable para fotos, pero si se manipulara maliciosamente podría reutilizar un bitmap equivocado. Límite 12 entradas / 32 MiB; `mKittyImages` 32 imágenes / 32 MiB. Los workers son daemon (1–2 hilos) y las decodificaciones pendientes se invalidan con `clear()`.
-- **Caché de filas:** solo API ≥ 29 con canvas hardware (`RenderNode`); en versiones anteriores usa el render directo oficial. Las filas con celdas Sixel/iTerm (`mHasTerminalBitmap`) se regraban cada frame.
+- **Caché de filas:** solo API ≥ 29 con canvas hardware (`RenderNode`); en versiones anteriores usa el render directo oficial. Las filas con celdas Sixel/iTerm (`mHasTerminalBitmap`) se regraban cada frame. Desde `036ac161` también se re-graba cualquier fila cuyo `RenderNode.hasDisplayList()` sea falso (HWUI descarta display lists al liberar recursos gráficos, p. ej. en reposo).
 - **Geometría del prompt IME:** asume `startCol=5`, ancho `columns-9`, footer `last+2`, borde `last+3`. La forma se detecta por prefijo box-drawing, footer con contenido desde columna 5 o borde inferior `▀`/`▄` (cualquier agente); revisar si OpenCode cambia la UI.
-- **Word wrap y pegado compacto:** replican el comportamiento actual de OpenCode 2.x (`[Pasted ~N lines] `, `prompt.paste=compact`, extmark atómico, expansión al repetir pegado/toque). Actualizar `ImePromptText`/`TerminalInputConnection` si OpenCode cambia token o segmentación Unicode.
+- **Word wrap y pegado compacto:** replican el comportamiento actual de OpenCode 2.x (`[Pasted ~N lines] `, `prompt.paste=compact`, extmark atómico, expansión al repetir pegado/toque). Actualizar `ImePromptText`/`TerminalInputConnection` si OpenCode cambia token o segmentación Unicode. Un espacio final consumido por el wrap en el límite exacto del renglón se conserva en el espejo con `caretOffsetAtVisualColumn()`; si cambia el algoritmo de wrap de OpenCode, revisar ese helper y su test.
 - **Reconstrucción multilínea:** heurística; se rechaza cuando el prompt toca el borde superior o el contenido es ambiguo, prefiriendo resync/reset.
 - **Placeholder en inglés:** actualizar `ImePromptText.isPromptPlaceholderLine` si se localiza o cambia.
 - **Adjuntos de imágenes:** el camino Gboard requiere Android 7.1+ (`commitContent`) y que Gboard ofrezca la imagen; solo se aceptan `png/jpeg/gif/webp/avif` (HEIC u otros se ignoran sin cambiar el pegado actual). Límites de OpenCode por paste: 20 MB y 32 rutas; si se superan se separan lotes o se descarta. Los temporales viven en `cache/opencode-paste/` y se podan a los 7 días (los `.part` a la hora). La etiqueta del espejo se predice y el resync existente corrige si OpenCode cambia el contador. La selección múltiple real de Gboard y la composición activa al adjuntar deben verificarse tras actualizaciones de Gboard/OpenCode.

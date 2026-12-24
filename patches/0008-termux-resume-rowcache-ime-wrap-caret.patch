@@ -1,0 +1,142 @@
+diff --git a/terminal-view/src/main/java/com/termux/view/ImePromptText.java b/terminal-view/src/main/java/com/termux/view/ImePromptText.java
+index a1a6b691..c8d57753 100644
+--- a/terminal-view/src/main/java/com/termux/view/ImePromptText.java
++++ b/terminal-view/src/main/java/com/termux/view/ImePromptText.java
+@@ -292,6 +292,35 @@ public final class ImePromptText {
+         return safeEnd;
+     }
+ 
++    /**
++     * Caret offset for a rendered prompt caret cell. Usually this is just
++     * {@link #visualColumnToOffset(String, int, int, int)}, but at the right edge of the last
++     * row OpenCode's word wrap may have consumed trailing spaces (a break space is not drawn,
++     * and a trailing space that lands exactly at the row limit has no following visual row).
++     * The terminal caret then remains on that end-of-row cell for offsets both before and after
++     * the consumed space. Keep an existing mirror caret inside that trailing-space range instead
++     * of snapping it back before the space, otherwise Gboard still sees the previous word under
++     * the cursor and keeps showing word completions instead of next-word predictions.
++     */
++    public static int caretOffsetAtVisualColumn(String text, Layout layout, int visualRow,
++            int column, int preferredOffset) {
++        if (text == null || layout == null || visualRow < 0 || visualRow >= layout.count) return 0;
++        int start = layout.rowStarts[visualRow];
++        int end = layout.rowEnds[visualRow];
++        int offset = visualColumnToOffset(text, start, end, column);
++        if (visualRow == layout.count - 1 && offset == end && end < text.length()
++                && column >= displayWidth(text, start, end)) {
++            int trailingEnd = end;
++            while (trailingEnd < text.length() && text.charAt(trailingEnd) == ' ') trailingEnd++;
++            if (trailingEnd == text.length() && trailingEnd > end) {
++                int preferred = Math.max(0, Math.min(preferredOffset, text.length()));
++                if (preferred >= end && preferred <= trailingEnd) return preferred;
++                return trailingEnd;
++            }
++        }
++        return offset;
++    }
++
+     /** Visual column of a UTF-16 offset inside [start, end). */
+     public static int offsetToVisualColumn(String text, int start, int offset) {
+         int safeStart = Math.max(0, Math.min(start, text.length()));
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRowCache.java b/terminal-view/src/main/java/com/termux/view/TerminalRowCache.java
+index 7086efba..55ef84b8 100644
+--- a/terminal-view/src/main/java/com/termux/view/TerminalRowCache.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalRowCache.java
+@@ -76,7 +76,12 @@ final class TerminalRowCache {
+                 slot.node.setClipToBounds(false);
+                 mSlots[index] = slot;
+             }
++            // HWUI discards RenderNode display lists when hardware resources are released
++            // (for example while the screen is off / activity stopped). A slot marked valid
++            // must also still have a display list, otherwise drawing it produces a blank row
++            // until the terminal content changes again.
+             final boolean changed = !slot.valid
++                || !slot.node.hasDisplayList()
+                 || slot.row != lineObject
+                 || slot.generation != lineObject.getRenderGeneration()
+                 || slot.cursorX != cursorX
+diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+index 7bd3b1be..bae5c4b0 100644
+--- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
++++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
+@@ -1514,9 +1514,8 @@ public final class TerminalView extends View {
+                         || !screenRowMatchesPrompt(rows, clickedScreenRow, current, layout, clickedVisualRow)) {
+                     return false;
+                 }
+-                int rowStart = layout.rowStarts[clickedVisualRow];
+-                int rowEnd = layout.rowEnds[clickedVisualRow];
+-                int target = ImePromptText.visualColumnToOffset(current, rowStart, rowEnd, clickedCol - startCol);
++                int target = ImePromptText.caretOffsetAtVisualColumn(current, layout, clickedVisualRow,
++                    clickedCol - startCol, current.length());
+                 target = Math.max(0, Math.min(target, current.length()));
+                 TerminalView.this.removeCallbacks(mCursorSyncRunnable);
+                 // Tapping a compact paste token expands it to the full pasted text in OpenCode.
+@@ -1814,8 +1813,8 @@ public final class TerminalView extends View {
+                 int selStart = Selection.getSelectionStart(content);
+                 int selEnd = Selection.getSelectionEnd(content);
+                 if (selStart >= 0 && selEnd >= 0 && selStart != selEnd) return false;
+-                int offset = ImePromptText.visualColumnToOffset(current,
+-                    layout.rowStarts[visualRow], layout.rowEnds[visualRow], Math.max(0, caret[1] - 5));
++                int offset = ImePromptText.caretOffsetAtVisualColumn(current, layout, visualRow,
++                    Math.max(0, caret[1] - 5), selStart >= 0 ? selStart : current.length());
+                 offset = Math.max(0, Math.min(offset, current.length()));
+                 if (selStart == offset && selEnd == offset) return false;
+                 Selection.setSelection(content, offset);
+@@ -2019,8 +2018,8 @@ public final class TerminalView extends View {
+                 if (caret == null) return;
+                 int visualRow = mapping[0] + (caret[0] - mapping[1]);
+                 if (visualRow < 0 || visualRow >= layout.count) return;
+-                int actual = ImePromptText.visualColumnToOffset(current,
+-                    layout.rowStarts[visualRow], layout.rowEnds[visualRow], Math.max(0, caret[1] - 5));
++                int actual = ImePromptText.caretOffsetAtVisualColumn(current, layout, visualRow,
++                    Math.max(0, caret[1] - 5), expected);
+                 actual = ImePromptText.snapBefore(current, Math.max(0, Math.min(actual, current.length())));
+                 if (actual == expected) return;
+                 int actualG = ImePromptText.graphemeCount(current, 0, actual);
+diff --git a/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java b/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
+index 8865255d..5eb25a01 100644
+--- a/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
++++ b/terminal-view/src/test/java/com/termux/view/ImePromptTextTest.java
+@@ -179,6 +179,42 @@ public class ImePromptTextTest {
+         Assert.assertEquals(-1, ImePromptText.findVisibleBase(layout, prompt, new String[]{"no coincide"}));
+     }
+ 
++    @Test
++    public void caretAtConsumedTrailingSpaceOnFullRowStaysAfterSpace() {
++        String full = "x".repeat(43);
++        String withSpace = full + " ";
++        ImePromptText.Layout layout = ImePromptText.wrap(withSpace, 43);
++        Assert.assertNotNull(layout);
++        Assert.assertEquals(1, layout.count);
++        Assert.assertEquals(0, layout.rowStarts[0]);
++        Assert.assertEquals(43, layout.rowEnds[0]); // trailing space consumed at the row limit
++
++        // Caret before or after the consumed space shares the end-of-row terminal cell.
++        Assert.assertEquals(44, ImePromptText.caretOffsetAtVisualColumn(withSpace, layout, 0, 43, 44));
++        Assert.assertEquals(43, ImePromptText.caretOffsetAtVisualColumn(withSpace, layout, 0, 43, 43));
++        Assert.assertEquals(44, ImePromptText.caretOffsetAtVisualColumn(withSpace, layout, 0, 43, -1));
++
++        // A full row without trailing space still maps normally.
++        ImePromptText.Layout exact = ImePromptText.wrap(full, 43);
++        Assert.assertEquals(1, exact.count);
++        Assert.assertEquals(43, ImePromptText.caretOffsetAtVisualColumn(full, exact, 0, 43, 43));
++
++        // Normal non-full rows keep their trailing spaces inside the row itself.
++        String shortLine = "hola ";
++        ImePromptText.Layout shortLayout = ImePromptText.wrap(shortLine, 43);
++        Assert.assertEquals(5, shortLayout.rowEnds[0]);
++        Assert.assertEquals(5, ImePromptText.caretOffsetAtVisualColumn(shortLine, shortLayout, 0, 5, 5));
++
++        // A consumed soft-wrap space with a following row belongs to the next row start.
++        String wrapped = "aaaaaa bbb";
++        ImePromptText.Layout twoRows = ImePromptText.wrap(wrapped, 6);
++        Assert.assertEquals(2, twoRows.count);
++        Assert.assertEquals(6, twoRows.rowEnds[0]);
++        Assert.assertEquals(7, twoRows.rowStarts[1]);
++        Assert.assertEquals(7, ImePromptText.caretOffsetAtVisualColumn(wrapped, twoRows, 1, 0, 7));
++        Assert.assertEquals(6, ImePromptText.caretOffsetAtVisualColumn(wrapped, twoRows, 0, 6, 6));
++    }
++
+     @Test
+     public void reconstructRenderedLinesKeepsExplicitNewlinesAndSoftWrapSpaces() {
+         // "hola" + space + "mundo" does not fit in 6 columns -> soft wrap.

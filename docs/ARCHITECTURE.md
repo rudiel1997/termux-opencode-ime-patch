@@ -4,18 +4,18 @@ La idea central es engañar de forma controlada al IME: mientras OpenCode está 
 
 ## Archivos que toca el parche
 
-Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de siete capas:
+Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (renderer oficial con Sixel/TIFF) y se componen de ocho capas:
 
 1. **Base Kitty oficial (parche `0001-termux-kitty-graphics-pr5238.patch`)**: contenido del PR [`termux/termux-app#5238`](https://github.com/termux/termux-app/pull/5238) de Kota Matsumoto (`@kotamat`), commit de la PR `27eea1b9` (aplicado como `fed55ef6`). Añade `KittyImage`, `TerminalEmulator.doApcKittyGraphics`, `TerminalBitmap.buildForKittyImage`, soporte en `TerminalBuffer` y tests `KittyGraphicsTest`; conserva Sixel, iTerm y TIFF del upstream.
 2. **Capas propias de renderizado/rendimiento e IME/dashboard (parche `0002-termux-ime-dashboard-official.patch`)**:
    - **Kitty como capa de placements anclada a filas**: `KittyPlacement`, anclas en `TerminalRow`, `TerminalBuffer.putKittyPlacement/collectVisibleKittyPlacements/applyDecodedKittyBitmap`, `TerminalEmulator.placeKittyImage` (para `i` + `c`/`r` explícitos), `TerminalRenderer.renderKittyPlacements` ordenado por `z` y dibujado directo desde bitmap fuente. Las celdas debajo quedan intactas, así los espacios/borrados de OpenTUI no borran la imagen.
    - **Caché y asincronía**: `KittyImageCache` (huella FNV muestreada por contenido, LRU 12/32 MiB, pool `TermuxKittyDecoder` de 1–2 hilos, callbacks agrupados, aplicación en hilo principal vía `TerminalSession.postOnMainThread`), límites de `mKittyImages` 32 imágenes/32 MiB.
    - **Base64 en bloque**: `TerminalEmulator.append` detecta payloads `APC _G` y llama a `KittyImage.readImageBytes`, que decodifica cuartetos completos (con arrastre de bits/cuotas parciales entre reads y fallback `readImageChar` para padding/invalid).
-   - **Renderizado cacheado**: `TerminalRowCache` graba filas en `RenderNode` (API ≥ 29, hardware) y las reproduce sin cambios; `TerminalRenderer` dibuja después la capa Kitty.
+   - **Renderizado cacheado**: `TerminalRowCache` graba filas en `RenderNode` (API ≥ 29, hardware) y las reproduce sin cambios; `TerminalRenderer` dibuja después la capa Kitty. Si `RenderNode.hasDisplayList()` es falso (HWUI descartó el display list al liberar recursos gráficos en reposo), la fila se vuelve a grabar antes de dibujarla.
    - **Flujo de salida**: `TerminalSession` drena el PTY en lotes de hasta 64 KB con presupuesto de 4 ms por turno y respeta `DECSET 2026` (hold con timeout 150 ms renovable).
    - **IME/Gboard sobre el `TerminalView` oficial**:
      - `TerminalView.java`: bloque IME completo (`TerminalInputConnection`, espejo, resync, prompt/caret/placeholder, `mHiddenPromptUi`, toque, teclado, historial, pegado compacto y portapapeles), `pasteText()` y `requestImeRestart()`.
-     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 17 tests JVM y helpers de tokens compactos, cursor atómico, word wrap compatible con OpenCode y detección estructural de prompt/footer/borde independiente del agente.
+     - `ImePromptText.java` y `ImePromptTextTest.java`: utilidades puras, 18 tests JVM y helpers de tokens compactos, cursor atómico, word wrap compatible con OpenCode y detección estructural de prompt/footer/borde independiente del agente.
      - Correcciones de modificadores Ctrl/Alt del IME y feedback visual de teclas extra (`ExtraKeysView.java`, `ExtraKeysConstants.java`, `TermuxPropertyConstants.java`/`TermuxSharedProperties.java`).
      - `TerminalBuffer.java`: `getScreenRowText(int)` añadido para leer filas renderizadas; el resto de cambios de buffer son la capa de placements Kitty.
      - `TerminalBitmap.java`: `decodeKittyImageSource(...)` para el bitmap fuente de Kitty; se conserva `decodeByteArray(...)` con detección TIFF del upstream.
@@ -47,6 +47,11 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
    - `item_terminal_sessions_list.xml`: fila con `session_index`, `session_title` (una línea, elipsis), `session_status` (`●`/`○`) y `session_detail` (ruta en teal + título en tono tenue, una línea con elipsis).
    - `TermuxSessionsListViewController.java`: enlaza los nuevos campos, marca la sesión actual con `setActivated`, muestra estado/color de ejecución y construye el detalle con spans; mantiene clic para cambiar de sesión y pulsación larga para renombrar.
    - Recursos: colores `ui_drawer_*` (Mocha en `values-night`, Latte en `values`), shapes `current_session*`/`session_ripple*`/`drawer_background`, iconos `ic_keyboard`/`ic_add`, estilo `QuickActionButton` con botones redondeados y borde sutil, textos del drawer.
+8. **Reanudación tras reposo y caret IME en el límite del renglón (parche `0008-termux-resume-rowcache-ime-wrap-caret.patch`)**:
+   - `TerminalRowCache.java`: añade `!slot.node.hasDisplayList()` a la condición `changed`; si HWUI descartó el display list del `RenderNode` durante la pantalla apagada/activity detenida, la fila se vuelve a grabar y se dibuja en vez de quedar negra.
+   - `ImePromptText.java`: `caretOffsetAtVisualColumn(text, layout, visualRow, column, preferredOffset)` conserva el caret del espejo si cae en espacios finales consumidos por el wrap en la última fila (el terminal muestra la misma celda al final del renglón antes y después del último espacio).
+   - `TerminalView.java`: usa el helper en `syncCursorFromPromptCaret()`, `verifyExpectedCaret()` y el mapeo del toque.
+   - `ImePromptTextTest.java`: test de regresión con fila completa de 43 columnas + espacio consumido (también fila exacta sin espacio, fila corta con espacio y wrap con fila siguiente).
 
 ## Flujo general
 
@@ -213,13 +218,13 @@ Efecto en todo el flujo:
 2. **Prompt oculto** (`signature == "hidden"`): si es la primera vez (`!mHiddenPromptUi`), marca el flag, reinicia historial, cancela verificación de caret y, si el espejo tenía texto (p. ej. `/models`), lo limpia y llama `requestImeRestart()`. Mientras siga oculto, el resync no adopta nada: el usuario teclea en el campo `Search` y el espejo sigue esos edits localmente (Gboard ve `de`, no `modelsde`). Al volver el prompt visible se limpia el flag y, si se acaba de salir de un diálogo, se pone `mLastLocalImeActionMs = 0` para saltarse el settle y limpiar/adoptar el prompt inmediatamente.
 3. Si la firma no cambió y el espejo está estable, retorna temprano.
 4. Si `findEmptyPromptRow(rows) >= 0` (vacío real o placeholder): si el espejo no está vacío, lo limpia y reinicia el IME. Retorna.
-5. Si el prompt visible coincide con el layout del espejo (`isPromptVisibleOnScreen`): adopta/restaura espacios finales y sincroniza el caret desde el cursor real renderizado.
+5. Si el prompt visible coincide con el layout del espejo (`isPromptVisibleOnScreen`): adopta/restaura espacios finales y sincroniza el caret desde el cursor real renderizado con `ImePromptText.caretOffsetAtVisualColumn()`; si el espacio final fue consumido por el wrap en el límite del renglón, conserva el offset después del espacio para que Gboard muestre predicciones de la palabra siguiente.
 6. Si no coincide: intenta `adoptRenderedPromptText()` (una línea) y luego `adoptRenderedMultiLinePrompt()` (varias filas visibles, rechazando si el prompt toca el borde superior porque puede haber filas ocultas); si adopta, reinicia historial y IME.
 7. Al final sincroniza caret y guarda la nueva firma.
 
 Invariantes importantes:
 
-- **Nunca recortar espacios finales del espejo** al adoptar texto visible: la pantalla recorta espacios, pero el espejo debe conservarlos; solo se añaden espacios invisibles cuando la columna del caret renderizado demuestra que existen.
+- **Nunca recortar espacios finales del espejo** al adoptar texto visible: la pantalla recorta espacios, pero el espejo debe conservarlos; solo se añaden espacios invisibles cuando la columna del caret renderizado demuestra que existen. En el límite del renglón, `caretOffsetAtVisualColumn()` evita que el caret retroceda antes del espacio consumido por el wrap.
 - Tras un submit/Enter, el reset del espejo no depende de que el layout multilínea coincida: basta que el prompt sea visible y no haya autocompletado.
 - Si el texto tiene un placeholder, nunca se adopta.
 - Tras un pegado compacto, el espejo refleja el token y `requestImeRestart()` recarga Gboard con el texto/cursor reales; el payload del token se conserva en `mPersistedPastedTokenPayloads`.
