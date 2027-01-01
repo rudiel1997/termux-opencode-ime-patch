@@ -4,9 +4,24 @@ Estos archivos son opcionales para la app Termux parcheada: el APK incluye los b
 del drawer (`Inicio`, `Actualizar`, `Comandos`), el overlay nativo y la apertura directa del
 dashboard al iniciar, pero el menú del dashboard y el prompt viven en scripts del shell.
 
-## Instalación
+## Instalación rápida (APK ya instalada)
 
-Copia los archivos a tu `$HOME` y dale permisos de ejecución a los tres comandos:
+Si ya tienes instalada la APK de Termux, ejecuta este comando una sola vez dentro de
+Termux para instalar el dashboard y evitar el error `termux_dashboard_menu: command not found`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rudiel1997/termux-opencode-ime-patch/main/extras/termux-home/instalar.sh | bash
+```
+
+El instalador descarga los scripts, crea `~/.config/termux-home/config.sh` sin sobrescribir
+una configuración existente y añade el fragmento a `~/.bashrc` solo si aún no lo tiene.
+Después, pulsa **Inicio** en el menú lateral o ejecuta `source ~/.bashrc && termux-dashboard`.
+Si el aviso de comando no encontrado viene de una sesión que ya estaba abierta, pulsa
+**Inicio** para abrir una sesión de dashboard nueva.
+
+## Instalación manual
+
+Si prefieres copiar los archivos a mano, cópialos a tu `$HOME` y dale permisos de ejecución a los tres comandos:
 
 ```bash
 mkdir -p "$HOME/bin" "$HOME/.config/termux-home"

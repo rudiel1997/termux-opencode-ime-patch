@@ -236,7 +236,7 @@ Conserva íntegras estas piezas al actualizar `TermuxActivity`, `TermuxActivityR
 
 ### `extras/termux-home/` (fuera del APK)
 
-Los scripts del dashboard de shell (`termux-home.sh`, `termux-dashboard`, `termux-update`, `config.sh`, `bashrc.snippet`) no están en los parches de la app. Si actualizas el dashboard en tu dispositivo, copia la versión actualizada al repo público en `extras/termux-home/` y documenta cambios en `extras/termux-home/README.md`.
+Los scripts del dashboard de shell (`termux-home.sh`, `termux-dashboard`, `termux-update`, `config.sh`, `bashrc.snippet`, `instalar.sh`) no están en los parches de la app. Si actualizas el dashboard en tu dispositivo, copia la versión actualizada al repo público en `extras/termux-home/` y documenta cambios en `extras/termux-home/README.md`. El instalador `instalar.sh` descarga o copia estos archivos a `$HOME`, conserva un `config.sh` existente y añade el fragmento a `.bashrc` solo si aún no carga `termux-home.sh`.
 
 ## 5. Compilar y ejecutar tests
 
