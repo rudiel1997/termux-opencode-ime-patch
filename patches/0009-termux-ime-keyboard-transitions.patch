@@ -456,7 +456,7 @@ index 388b644a..207da4e7 100644
          }
      }
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
-index 7e5980b7..f1a1b1dd 100644
+index 7e5980b7..fc6439d0 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalRenderer.java
 @@ -110,8 +110,12 @@ public final class TerminalRenderer {
@@ -474,6 +474,31 @@ index 7e5980b7..f1a1b1dd 100644
  
          float heightOffset = mFontLineSpacingAndAscent;
          boolean rowsCached = false;
+@@ -138,6 +142,24 @@ public final class TerminalRenderer {
+         renderKittyPlacements(mEmulator, canvas, topRow, mEmulator.mRows);
+     }
+ 
++    /**
++     * Draw a single absolute screen row at its natural vertical position (used to pin the top
++     * OpenCode tab bar while the alternate screen is panned with the IME keyboard visible).
++     */
++    void renderRow(TerminalEmulator emulator, Canvas canvas, int row, float heightOffset) {
++        if (emulator == null || row < 0 || row >= emulator.mRows) return;
++        TerminalBuffer screen = emulator.getScreen();
++        int columns = emulator.mColumns;
++        TerminalRow line = screen.allocateFullLineIfNecessary(screen.externalToInternalRow(row));
++        int[] palette = emulator.mColors.mCurrentColors;
++        int cursorCol = -1;
++        if (emulator.shouldCursorBeVisible() && emulator.getCursorRow() == row) {
++            cursorCol = emulator.getCursorCol();
++        }
++        drawRow(canvas, screen, line, palette, heightOffset, columns, cursorCol,
++            -1, -1, emulator.getCursorStyle(), emulator.isReverseVideo());
++    }
++
+     float getFirstRowHeightOffset() {
+         return mFontLineSpacingAndAscent + mFontLineSpacing;
+     }
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalResizePolicy.java b/terminal-view/src/main/java/com/termux/view/TerminalResizePolicy.java
 new file mode 100644
 index 00000000..896340ff
@@ -572,7 +597,7 @@ index 55ef84b8..757d8c06 100644
                      renderer.drawRow(canvasInto, screen, lineObject, palette, firstRowHeightOffset,
                          columns, cursorX, selx1, selx2, cursorShape, reverseVideo);
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-index bae5c4b0..ce9a3a31 100644
+index bae5c4b0..b0ce422c 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
 @@ -8,7 +8,9 @@ import android.content.ClipDescription;
@@ -585,7 +610,15 @@ index bae5c4b0..ce9a3a31 100644
  import android.graphics.Typeface;
  import android.os.Build;
  import android.os.Handler;
-@@ -126,6 +128,122 @@ public final class TerminalView extends View {
+@@ -40,6 +42,7 @@ import androidx.annotation.Nullable;
+ import androidx.annotation.RequiresApi;
+ 
+ import com.termux.terminal.KeyHandler;
++import com.termux.terminal.TerminalBuffer;
+ import com.termux.terminal.TerminalEmulator;
+ import com.termux.terminal.TerminalSession;
+ import com.termux.terminal.TextStyle;
+@@ -126,6 +129,127 @@ public final class TerminalView extends View {
          }
      };
  
@@ -633,6 +666,11 @@ index bae5c4b0..ce9a3a31 100644
 +    private Bitmap mImeSnapshot;
 +    private final Paint mImeSnapshotPaint = new Paint();
 +    private final Paint mImeSnapshotCoverPaint = new Paint();
++    private final Paint mAltHeaderBgPaint = new Paint();
++    private long mScreenUpdateSerial;
++    private long mAltOverlayDetectedSerial = -1L;
++    private int mAltTopOverlayStartRow = -1;
++    private int mAltTopOverlayEndRow = -1;
 +    private int mImeSnapshotBgColor = 0xFF000000;
 +    /** Bottom of the non-default-background content inside the snapshot bitmap, in pixels. */
 +    private int mImeSnapshotContentBottom;
@@ -708,7 +746,7 @@ index bae5c4b0..ce9a3a31 100644
      /**
       * Recreate the IME connection outside the current InputConnection callback so Gboard drops
       * any stale composing/context state after OpenCode clears or replaces the prompt itself.
-@@ -147,11 +265,31 @@ public final class TerminalView extends View {
+@@ -147,11 +271,31 @@ public final class TerminalView extends View {
      }
  
      public void setUseTextInputType(boolean useTextInputType) {
@@ -741,10 +779,22 @@ index bae5c4b0..ce9a3a31 100644
      }
  
      /** Paste text from clipboard, keeping the IME mirror synchronized in text input mode. */
-@@ -2906,6 +3044,23 @@ public final class TerminalView extends View {
+@@ -647,6 +791,10 @@ public final class TerminalView extends View {
+         mTermSession = session;
+         mEmulator = null;
+         mCombiningAccent = 0;
++        mScreenUpdateSerial++;
++        mAltOverlayDetectedSerial = -1L;
++        mAltTopOverlayStartRow = -1;
++        mAltTopOverlayEndRow = -1;
+         clearPendingAttachmentPastes();
+         if (mUseTextInputType) {
+             resetImeMirrorState();
+@@ -2906,6 +3054,24 @@ public final class TerminalView extends View {
  
      public void onScreenUpdated(boolean skipScrolling) {
          if (mEmulator == null) return;
++        mScreenUpdateSerial++;
 +        boolean altNow = mEmulator.isAlternateBufferActive();
 +        if (altNow != mLastAltBufferActive) {
 +            mLastAltBufferActive = altNow;
@@ -765,17 +815,44 @@ index bae5c4b0..ce9a3a31 100644
  
          int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
          if (mTopRow < -rowsInHistory) setTopRow(-rowsInHistory);
-@@ -2999,7 +3154,8 @@ public final class TerminalView extends View {
+@@ -2999,7 +3165,35 @@ public final class TerminalView extends View {
       */
      public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
          int column = (int) (event.getX() / mRenderer.mFontWidth);
 -        int row = (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
 +        int panShift = getAltPanShiftPx();
-+        int row = (int) ((event.getY() + panShift - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        boolean pinChrome = shouldPinAltChrome();
++        int row = 0;
++        if (pinChrome && event.getY() < getAltHeaderBottomPx()) {
++            // Touches on the pinned OpenCode tab bar belong to absolute row 0.
++            row = 0;
++        } else if (pinChrome && event.getY() >= getAltStatusTopPx()) {
++            // Touches on the pinned status/footer belong to the last row.
++            row = mEmulator.mRows - 1;
++        } else {
++            boolean mappedOverlay = false;
++            if (pinChrome) {
++                ensureAltTopOverlayDetected();
++                if (getAltTopOverlayRowCount() > 0) {
++                    int headerBottom = getAltHeaderBottomPx();
++                    int spacing = mRenderer.mFontLineSpacing;
++                    int maxRows = Math.max(0, (getAltStatusTopPx() - headerBottom) / spacing);
++                    int rowCount = Math.min(getAltTopOverlayRowCount(), maxRows);
++                    if (rowCount > 0 && event.getY() < headerBottom + rowCount * spacing) {
++                        int offset = (int) ((event.getY() - headerBottom) / spacing);
++                        row = Math.min(mAltTopOverlayEndRow, mAltTopOverlayStartRow + offset);
++                        mappedOverlay = true;
++                    }
++                }
++            }
++            if (!mappedOverlay) {
++                row = (int) ((event.getY() + panShift - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++            }
++        }
          if (relativeToScroll) {
              row += mTopRow;
          }
-@@ -3525,18 +3681,335 @@ public final class TerminalView extends View {
+@@ -3525,18 +3719,480 @@ public final class TerminalView extends View {
       */
      @Override
      protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -825,26 +902,171 @@ index bae5c4b0..ce9a3a31 100644
 +
 +    /**
 +     * Pans the full-height OpenCode alternate screen while the keyboard is visible. Normally the
-+     * bottom of the grid stays above the keyboard, but when OpenCode moves the terminal cursor to
-+     * a focused input in an upper dialog (e.g. /models, /usage), the viewport follows that row so
-+     * the modal and its search field stay visible.
++     * bottom of the grid stays above the keyboard; dialog inputs above the bottom window make the
++     * viewport follow the cursor, and vertically centred new-session prompts keep their relative
++     * position between the pinned tab bar and status rows.
 +     */
 +    private int getAltPanOffsetY() {
 +        int overlap = mImeOverlapPx;
 +        if (overlap <= 0 || mEmulator == null || mRenderer == null) return 0;
 +        int spacing = mRenderer.mFontLineSpacing;
 +        if (spacing <= 0) return -overlap;
++        int fullRows = mEmulator.mRows;
 +        int bottomTop = Math.max(0, Math.round(overlap / (float) spacing));
-+        int topRow = bottomTop;
 +        if (mEmulator.isCursorEnabled()) {
 +            int cursorRow = mEmulator.getCursorRow();
 +            if (cursorRow >= 0 && cursorRow < bottomTop) {
-+                // Keep three rows of dialog header/title above the focused input row when possible.
-+                topRow = Math.max(0, Math.min(bottomTop, cursorRow - 3));
++                // Dialog/search input above the bottom window: keep it visible with room above.
++                int topRow = Math.max(0, Math.min(bottomTop, cursorRow - 3));
++                if (topRow >= bottomTop) return -overlap;
++                return Math.max(-overlap, -Math.round(topRow * spacing));
++            }
++            if (cursorRow >= bottomTop && cursorRow < fullRows - 12) {
++                // Vertically centred prompt (e.g. a brand new OpenCode session): keep the cursor
++                // at the same relative height in the shrinking middle band between the pinned
++                // tab bar row and the pinned status row.
++                float fraction = (cursorRow - 0.5f) / (float) (fullRows - 2);
++                fraction = Math.max(0f, Math.min(1f, fraction));
++                return -Math.round(fraction * overlap);
 +            }
 +        }
-+        if (topRow >= bottomTop) return -overlap;
-+        return Math.max(-overlap, -Math.round(topRow * spacing));
++        return -overlap;
++    }
++
++    private boolean isAltDialogCursorMode() {
++        if (!isAltFullRowsMode() || mEmulator == null || mRenderer == null) return false;
++        int spacing = mRenderer.mFontLineSpacing;
++        if (spacing <= 0 || !mEmulator.isCursorEnabled()) return false;
++        int bottomTop = Math.max(0, Math.round(mImeOverlapPx / (float) spacing));
++        int cursorRow = mEmulator.getCursorRow();
++        return cursorRow >= 0 && cursorRow < bottomTop;
++    }
++
++    private int getAltHeaderBottomPx() {
++        return mRenderer.mFontLineSpacingAndAscent + mRenderer.mFontLineSpacing;
++    }
++
++    private int getAltStatusTopPx() {
++        if (mEmulator == null || mRenderer == null) return getHeight();
++        int spacing = mRenderer.mFontLineSpacing;
++        int fullHeight = getHeight() + mImeOverlapPx;
++        int gridBottom = mRenderer.mFontLineSpacingAndAscent + mEmulator.mRows * spacing;
++        int bottomMargin = Math.max(0, fullHeight - gridBottom);
++        return Math.max(0, getHeight() - bottomMargin - spacing);
++    }
++
++    private int getCellBackgroundColor(TerminalBuffer screen, int row, int col, int[] palette) {
++        long style = screen.getStyleAt(row, col);
++        int back = TextStyle.decodeBackColor(style);
++        if ((back & 0xff000000) != 0xff000000) {
++            if (back >= 0 && back < palette.length) back = palette[back];
++            else back = palette[TextStyle.COLOR_INDEX_BACKGROUND];
++        }
++        return back;
++    }
++
++    private int findRaisedRunStart(TerminalBuffer screen, int row, int cols, int raisedBg,
++                                   int[] palette, int[] outEndAndLength) {
++        int bestStart = -1;
++        int bestEnd = -1;
++        int bestLen = 0;
++        int runStart = -1;
++        for (int c = 0; c <= cols; c++) {
++            boolean isRaised = c < cols
++                && getCellBackgroundColor(screen, row, c, palette) == raisedBg;
++            if (isRaised) {
++                if (runStart < 0) runStart = c;
++            } else if (runStart >= 0) {
++                int len = c - runStart;
++                if (len > bestLen) {
++                    bestLen = len;
++                    bestStart = runStart;
++                    bestEnd = c - 1;
++                }
++                runStart = -1;
++            }
++        }
++        outEndAndLength[0] = bestEnd;
++        outEndAndLength[1] = bestLen;
++        return bestStart;
++    }
++
++    /**
++     * Detects OpenCode's floating top notification/toast overlay generically: it is always a
++     * raised-surface rectangle anchored at absolute row 1 and two columns from the right edge.
++     * The raised colour is sampled from the focused prompt row instead of hard-coding theme
++     * values, so all toast variants (info/error/warning/success, any width/height, one or several
++     * lines, stacked boxes) are detected without depending on the message text.
++     */
++    private void ensureAltTopOverlayDetected() {
++        if (!isAltFullRowsMode() || mEmulator == null || mRenderer == null || mImeOverlapPx <= 0) {
++            mAltTopOverlayStartRow = -1;
++            mAltTopOverlayEndRow = -1;
++            mAltOverlayDetectedSerial = -1L;
++            return;
++        }
++        if (mAltOverlayDetectedSerial == mScreenUpdateSerial) return;
++        mAltOverlayDetectedSerial = mScreenUpdateSerial;
++        mAltTopOverlayStartRow = -1;
++        mAltTopOverlayEndRow = -1;
++        TerminalBuffer screen = mEmulator.getScreen();
++        int cols = mEmulator.mColumns;
++        int rows = mEmulator.mRows;
++        if (cols <= 4 || rows <= 4 || !mEmulator.isCursorEnabled()) return;
++        int[] palette = mEmulator.mColors.mCurrentColors;
++        int cursorRow = mEmulator.getCursorRow();
++        if (cursorRow < 0 || cursorRow >= rows) return;
++        // Dominant background of the focused prompt row = OpenCode's raised surface colour.
++        int[] colors = new int[8];
++        int[] counts = new int[8];
++        int distinct = 0;
++        for (int c = 0; c < cols; c++) {
++            int bg = getCellBackgroundColor(screen, cursorRow, c, palette);
++            int idx = -1;
++            for (int i = 0; i < distinct; i++) {
++                if (colors[i] == bg) { idx = i; break; }
++            }
++            if (idx < 0) {
++                if (distinct < colors.length) { idx = distinct++; colors[idx] = bg; }
++                else continue;
++            }
++            counts[idx]++;
++        }
++        int raisedBg = 0;
++        int raisedCount = 0;
++        for (int i = 0; i < distinct; i++) {
++            if (counts[i] > raisedCount) { raisedCount = counts[i]; raisedBg = colors[i]; }
++        }
++        if (raisedCount < 2) return;
++        // Base page background is visible in the right margin (toast is inset two columns).
++        int baseBg = getCellBackgroundColor(screen, 1, cols - 1, palette);
++        if (raisedBg == baseBg) return;
++        int maxScanRow = Math.min(rows - 2, 24);
++        int rightEdgeLimit = cols - 8;
++        int minRun = Math.min(5, Math.max(2, cols / 4));
++        int[] endLen = new int[2];
++        int start = findRaisedRunStart(screen, 1, cols, raisedBg, palette, endLen);
++        if (start < 0 || endLen[1] < minRun || endLen[0] < rightEdgeLimit) return;
++        int endRow = 1;
++        while (endRow + 1 <= maxScanRow) {
++            int next = endRow + 1;
++            int nextStart = findRaisedRunStart(screen, next, cols, raisedBg, palette, endLen);
++            if (nextStart < 0 || endLen[1] < minRun || endLen[0] < rightEdgeLimit) break;
++            endRow = next;
++        }
++        if (endRow < 2) return;
++        mAltTopOverlayStartRow = 1;
++        mAltTopOverlayEndRow = endRow;
++    }
++
++    private int getAltTopOverlayRowCount() {
++        if (mAltTopOverlayStartRow < 0 || mAltTopOverlayEndRow < mAltTopOverlayStartRow) return 0;
++        return mAltTopOverlayEndRow - mAltTopOverlayStartRow + 1;
++    }
++
++    private boolean shouldPinAltChrome() {
++        return isAltFullRowsMode() && mImeOverlapPx > 0 && mEmulator != null
++            && mRenderer != null && !isAltDialogCursorMode();
 +    }
 +
 +    private int getAltPanShiftPx() {
@@ -1114,7 +1336,7 @@ index bae5c4b0..ce9a3a31 100644
  
          if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
              mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
-@@ -3569,18 +4042,86 @@ public final class TerminalView extends View {
+@@ -3569,18 +4225,149 @@ public final class TerminalView extends View {
      protected void onDraw(Canvas canvas) {
          if (mEmulator == null) {
              canvas.drawColor(0XFF000000);
@@ -1192,44 +1414,134 @@ index bae5c4b0..ce9a3a31 100644
 -            // render the text selection handles
 -            renderTextSelection();
 +        int offsetY = getLiveOffsetY();
-+        if (offsetY == 0) {
-+            boolean panBottom = mImeAnimationInProgress ? !mImeAnimationHiding : mDeferredResizePending;
-+            if (panBottom) {
-+                int gridBottom = mRenderer.mFontLineSpacingAndAscent + mEmulator.mRows * mRenderer.mFontLineSpacing;
-+                offsetY = TerminalResizePolicy.bottomPanOffsetPx(getHeight(), gridBottom);
++        boolean pinChrome = shouldPinAltChrome();
++        if (pinChrome) {
++            int width = getWidth();
++            int height = getHeight();
++            int spacing = mRenderer.mFontLineSpacing;
++            int headerBottom = getAltHeaderBottomPx();
++            int statusTop = getAltStatusTopPx();
++            int statusBottom = Math.min(height, statusTop + spacing);
++            int defaultBg = mEmulator.mColors.mCurrentColors[mEmulator.isReverseVideo()
++                ? TextStyle.COLOR_INDEX_FOREGROUND : TextStyle.COLOR_INDEX_BACKGROUND];
++            mAltHeaderBgPaint.setColor(defaultBg);
++
++            // Middle scrolling band between the pinned OpenCode tab bar and status rows.
++            int save = canvas.save();
++            canvas.clipRect(0, headerBottom, width, statusTop);
++            if (offsetY != 0) canvas.translate(0, offsetY);
++            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
++            canvas.restoreToCount(save);
++
++            // Pinned top row (OpenCode session tab bar).
++            save = canvas.save();
++            canvas.clipRect(0, 0, width, headerBottom);
++            canvas.drawRect(0, 0, width, headerBottom, mAltHeaderBgPaint);
++            mRenderer.renderRow(mEmulator, canvas, 0,
++                mRenderer.mFontLineSpacingAndAscent + spacing);
++            canvas.restoreToCount(save);
++
++            // Pinned bottom row (OpenCode status/footer bar).
++            if (statusTop < height) {
++                save = canvas.save();
++                canvas.clipRect(0, statusTop, width, statusBottom);
++                canvas.drawRect(0, statusTop, width, statusBottom, mAltHeaderBgPaint);
++                mRenderer.renderRow(mEmulator, canvas, mEmulator.mRows - 1, statusTop + spacing);
++                canvas.restoreToCount(save);
 +            }
++            if (statusBottom < height) {
++                canvas.drawRect(0, statusBottom, width, height, mAltHeaderBgPaint);
++            }
++
++            // Pin any floating top toast/notification rows just below the pinned tab bar. They
++            // cover the first rows of the scrolling band (which stay available underneath).
++            ensureAltTopOverlayDetected();
++            if (getAltTopOverlayRowCount() > 0) {
++                int firstRow = mAltTopOverlayStartRow;
++                int lastRow = mAltTopOverlayEndRow;
++                int bandTop = headerBottom;
++                int maxRows = Math.max(0, (statusTop - bandTop) / spacing);
++                int rowCount = Math.min(lastRow - firstRow + 1, maxRows);
++                if (rowCount > 0) {
++                    int bandBottom = bandTop + rowCount * spacing;
++                    save = canvas.save();
++                    canvas.clipRect(0, bandTop, width, bandBottom);
++                    canvas.drawRect(0, bandTop, width, bandBottom, mAltHeaderBgPaint);
++                    for (int i = 0; i < rowCount; i++) {
++                        int gridRow = firstRow + i;
++                        float baseline = bandTop + (i + 1) * spacing;
++                        mRenderer.renderRow(mEmulator, canvas, gridRow, baseline);
++                    }
++                    canvas.restoreToCount(save);
++                }
++            }
++        } else {
++            if (offsetY == 0) {
++                boolean panBottom = mImeAnimationInProgress ? !mImeAnimationHiding : mDeferredResizePending;
++                if (panBottom) {
++                    int gridBottom = mRenderer.mFontLineSpacingAndAscent + mEmulator.mRows * mRenderer.mFontLineSpacing;
++                    offsetY = TerminalResizePolicy.bottomPanOffsetPx(getHeight(), gridBottom);
++                }
++            }
++            int saveCount = offsetY != 0 ? canvas.save() : -1;
++            if (offsetY != 0) canvas.translate(0, offsetY);
++            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
++            if (saveCount >= 0) canvas.restore();
          }
-+        int saveCount = offsetY != 0 ? canvas.save() : -1;
-+        if (offsetY != 0) canvas.translate(0, offsetY);
-+        mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
-+        if (saveCount >= 0) canvas.restore();
 +
 +        // render the text selection handles
 +        renderTextSelection();
      }
  
      public TerminalSession getCurrentSession() {
-@@ -3596,7 +4137,8 @@ public final class TerminalView extends View {
+@@ -3596,7 +4383,23 @@ public final class TerminalView extends View {
      }
  
      public int getCursorY(float y) {
 -        return (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
++        if (shouldPinAltChrome()) {
++            int headerBottom = getAltHeaderBottomPx();
++            if (y < headerBottom) return mTopRow;
++            if (y >= getAltStatusTopPx()) return mEmulator.mRows - 1 + mTopRow;
++            ensureAltTopOverlayDetected();
++            if (getAltTopOverlayRowCount() > 0) {
++                int spacing = mRenderer.mFontLineSpacing;
++                int maxRows = Math.max(0, (getAltStatusTopPx() - headerBottom) / spacing);
++                int rowCount = Math.min(getAltTopOverlayRowCount(), maxRows);
++                if (rowCount > 0 && y < headerBottom + rowCount * spacing) {
++                    int offset = (int) ((y - headerBottom) / spacing);
++                    return Math.min(mAltTopOverlayEndRow, mAltTopOverlayStartRow + offset) + mTopRow;
++                }
++            }
++        }
 +        int panShift = getAltPanShiftPx();
 +        return (int) (((y + panShift - 40) / mRenderer.mFontLineSpacing) + mTopRow);
      }
  
      public int getPointX(int cx) {
-@@ -3607,7 +4149,8 @@ public final class TerminalView extends View {
+@@ -3607,7 +4410,20 @@ public final class TerminalView extends View {
      }
  
      public int getPointY(int cy) {
 -        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing);
++        if (shouldPinAltChrome()) {
++            if (cy <= mTopRow) return 0;
++            if (cy >= mEmulator.mRows - 1 + mTopRow) return getAltStatusTopPx();
++            ensureAltTopOverlayDetected();
++            if (getAltTopOverlayRowCount() > 0) {
++                int gridRow = cy - mTopRow;
++                if (gridRow >= mAltTopOverlayStartRow && gridRow <= mAltTopOverlayEndRow) {
++                    return getAltHeaderBottomPx()
++                        + (gridRow - mAltTopOverlayStartRow) * mRenderer.mFontLineSpacing;
++                }
++            }
++        }
 +        int panShift = getAltPanShiftPx();
 +        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing) - panShift;
      }
  
      public int getTopRow() {
-@@ -4010,6 +4553,10 @@ public final class TerminalView extends View {
+@@ -4010,6 +4826,10 @@ public final class TerminalView extends View {
      protected void onDetachedFromWindow() {
          super.onDetachedFromWindow();
  
