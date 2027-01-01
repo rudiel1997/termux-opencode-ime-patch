@@ -8,7 +8,7 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `12eb67dc`:
+Resultado esperado en la referencia `4d8281ab`:
 
 - `:terminal-view`: **29 tests** (`ImePromptTextTest` 18 + `ImeImageAttachmentTest` 9 + `TerminalResizePolicyTest` 2), 0 fallos.
 - `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
@@ -32,7 +32,7 @@ El workflow `patches/0003-ci-official-kitty-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc`, `e3441792`, `036ac161`, `e30a9b82` y `12eb67dc` aún no tienen run de CI propio):
+Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc`, `e3441792`, `036ac161`, `e30a9b82`, `12eb67dc`, `e5b79a1c` y `4d8281ab` aún no tienen run de CI propio):
 
 - Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
 - Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
@@ -85,7 +85,7 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+keyboard-ime-final-2`; la build `12eb67dc` usa `0.118.3+keyboard-ime-final-2`) |
+| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+keyboard-ime-final-4`; la build `4d8281ab` usa `0.118.3+keyboard-ime-final-4`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
 | Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `caretOffsetAtVisualColumn`, `onImeAnimationStart` y `mImeSnapshot` en alguna `classes*.dex` |
@@ -93,11 +93,11 @@ Comprobaciones mínimas:
 | Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes` y `hasDisplayList` en alguna `classes*.dex` |
 | Código adjuntos de imágenes | `ImeImageAttachment`, `ImagePasteBridge` y `Api25ImageContent` en alguna `classes*.dex` |
 | Código selector de archivos | `AndroidFilePathResolver`, `enqueuePickedFiles` y `attachFilesFromPicker` en alguna `classes*.dex` |
-| SHA-256 de referencia | `62304f5c3c5519f702d3f12c8622cd6b7b2d499819b3aa479de9d0486b49d32d` |
+| SHA-256 de referencia | `1f407daa9b4125aa218aa433f27621f3c420179595f192c3538d52eb96128848` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-keyboard-ime-final2-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-drawer-wip-arm64.apk`, `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk`, `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-keyboard-ime-final4-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-drawer-wip-arm64.apk`, `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk`, `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -106,7 +106,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1002-keyboard-ime-final2-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-keyboard-ime-final4-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -140,7 +140,7 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 
 ### 6.0.2 Transiciones de teclado (`12eb67dc`, parche 0009)
 
-> **Validación registrada:** el usuario confirmó en `33ceca72` (mismo pan de OpenCode que `12eb67dc`) «ahora sí, ya funciona visualmente como se espera»; `12eb67dc` limita el pan a OpenCode en primer plano y elimina un clear redundante por frame.
+> **Validación registrada:** el usuario confirmó en `33ceca72` el pan de OpenCode y en `4d8281ab` el cambio de sesión: «listo, ahora sí funciona bien».
 
 1. Con OpenCode mostrando varias filas de conversación, oculta Gboard: el contenido debe subir/bajar pegado al teclado/extra keys sin reflow ni hueco negro; el prompt y la barra de estado deben quedar visibles justo encima del teclado. Vuelve a mostrarlo y repetir 3–4 ciclos rápidos, también mientras OpenCode responde.
 2. Con Gboard visible, escribe, toca el prompt, mueve el cursor con flechas, selecciona texto y envía un mensaje corto: los toques deben caer en la fila correcta del layout desplazado y el espejo IME debe seguir sincronizado.
