@@ -173,9 +173,9 @@ Conserva íntegras las piezas del espejo IME:
 
 Conserva íntegras estas piezas al actualizar `TermuxActivity`, `TermuxActivityRootView` y `TerminalView`:
 
-- `TermuxActivity`: flags legacy edge-to-edge y `setDecorFitsSystemWindows(true)`; no registres `WindowInsetsAnimation.Callback`.
-- `TermuxActivityRootView`: `enableEdgeToEdgeInsets()`, animación Choreographer del padding IME (206/310 ms), `OnApplyWindowInsetsListener` que detecta el cambio de inset y llama a `onImeAnimationStart/Progress/End`.
-- `TerminalView`: snapshot unificado `mImeSnapshot` (captura/alineado por contenido/relleno de fondo/crossfade), `mImeSnapshotHiding`/`mImeSnapshotHideResized`, `onScreenUpdated()` registrando la salida para el fundido, `getLastNonBlankRow()` y la lógica de resize de show/hide.
+- `TermuxActivity`: flags legacy edge-to-edge, `setDecorFitsSystemWindows(true)`, `enableEdgeToEdgeInsets()` + `syncImeOverlap()`; no registres `WindowInsetsAnimation.Callback`.
+- `TermuxActivityRootView`: animación Choreographer del padding IME (206/310 ms), `OnApplyWindowInsetsListener` que detecta el cambio de inset y llama a `onImeAnimationStart/Progress/End`, y `notifyImeOverlap()` → `TerminalView.setImeOverlapPx()` en cada frame.
+- `TerminalView`: `mImeOverlapPx`, `isAltFullRowsMode()` (solo OpenCode en primer plano con buffer alternativo), pan de la cuadrícula (`getLiveOffsetY`, `drawLiveTerminal`), cálculo de filas con altura efectiva (`viewHeight + mImeOverlapPx`), ajuste de `getColumnAndRow/getCursorY/getPointY` con el pan, y el flujo de snapshot/crossfade alineado para buffer normal (`mImeSnapshot*`, `onScreenUpdated()` registrando salida, `getLastNonBlankRow()`, `analyzeImeSnapshot()`).
 - `TerminalResizePolicy.java`/`TerminalResizePolicyTest.java`, `TerminalBuffer.mRenderGeneration` en `setOrClearEffect` y el `TerminalRowCache` con bounds fijos por fila.
 
 ### Adjuntos de imágenes (`parche 0004`)

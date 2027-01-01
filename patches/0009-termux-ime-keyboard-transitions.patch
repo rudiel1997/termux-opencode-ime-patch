@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/termux/app/TermuxActivity.java b/app/src/main/java/com/termux/app/TermuxActivity.java
-index 67030d83..588631e3 100644
+index 67030d83..27abfb9e 100644
 --- a/app/src/main/java/com/termux/app/TermuxActivity.java
 +++ b/app/src/main/java/com/termux/app/TermuxActivity.java
 @@ -11,6 +11,7 @@ import android.content.Intent;
@@ -65,8 +65,18 @@ index 67030d83..588631e3 100644
              return insets;
          });
  
+@@ -277,6 +305,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
+         }
+ 
+         setTermuxTerminalViewAndClients();
++        if (edgeToEdgeInsets && mTermuxActivityRootView != null) {
++            mTermuxActivityRootView.syncImeOverlap();
++        }
+ 
+         setTerminalToolbarView(savedInstanceState);
+ 
 diff --git a/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java b/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
-index 61935d96..80bb5c32 100644
+index 61935d96..e7db1754 100644
 --- a/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
 +++ b/app/src/main/java/com/termux/app/terminal/TermuxActivityRootView.java
 @@ -3,7 +3,10 @@ package com.termux.app.terminal;
@@ -179,7 +189,7 @@ index 61935d96..80bb5c32 100644
              int pxHidden = bottomSpaceViewRect.bottom - windowAvailableRect.bottom;
  
              if (root_view_logging_enabled)
-@@ -287,6 +331,140 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
+@@ -287,6 +331,154 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
          }
      }
  
@@ -310,11 +320,25 @@ index 61935d96..80bb5c32 100644
 +        if (force) {
 +            mCurrentBottomPadding = bottom;
 +        }
++        notifyImeOverlap(bottom);
 +        if (getPaddingLeft() == mEdgeToEdgeLeftInset && getPaddingTop() == mEdgeToEdgeTopInset
 +                && getPaddingRight() == mEdgeToEdgeRightInset && getPaddingBottom() == bottom) {
 +            return;
 +        }
 +        setPadding(mEdgeToEdgeLeftInset, mEdgeToEdgeTopInset, mEdgeToEdgeRightInset, bottom);
++    }
++
++    private void notifyImeOverlap(int bottom) {
++        if (mActivity == null) return;
++        TerminalView terminalView = mActivity.getTerminalView();
++        if (terminalView != null) {
++            terminalView.setImeOverlapPx(Math.max(0, bottom - mEdgeToEdgeBottomBarsInset));
++        }
++    }
++
++    /** Sync the current IME overlap once the TerminalView has been attached by the activity. */
++    public void syncImeOverlap() {
++        notifyImeOverlap(Math.max(mCurrentBottomPadding, getPaddingBottom()));
 +    }
 +
      public static class WindowInsetsListener implements View.OnApplyWindowInsetsListener {
@@ -449,7 +473,7 @@ index 55ef84b8..757d8c06 100644
                      renderer.drawRow(canvasInto, screen, lineObject, palette, firstRowHeightOffset,
                          columns, cursorX, selx1, selx2, cursorShape, reverseVideo);
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-index bae5c4b0..9ed37e08 100644
+index bae5c4b0..ae07c9cc 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
 @@ -8,7 +8,9 @@ import android.content.ClipDescription;
@@ -462,7 +486,7 @@ index bae5c4b0..9ed37e08 100644
  import android.graphics.Typeface;
  import android.os.Build;
  import android.os.Handler;
-@@ -126,6 +128,110 @@ public final class TerminalView extends View {
+@@ -126,6 +128,122 @@ public final class TerminalView extends View {
          }
      };
  
@@ -520,6 +544,7 @@ index bae5c4b0..9ed37e08 100644
 +    private boolean mImeSnapshotFading;
 +    private boolean mImeSnapshotHiding;
 +    private boolean mImeSnapshotHideResized;
++    private boolean mImeSnapshotResized;
 +    private long mImeSnapshotFadeStartMs;
 +    private long mImeAnimationEndMs;
 +    private float mImeAnimationProgress = 1f;
@@ -527,6 +552,15 @@ index bae5c4b0..9ed37e08 100644
 +    private int mImeOldLastNonBlankRow = -1;
 +    private int mImeHideTargetOffsetY;
 +    private int mImeShowTargetOffsetY;
++    /** Extra bottom padding currently occupied by the IME above the system navigation bar. */
++    private int mImeOverlapPx;
++    private boolean mLastAltBufferActive;
++    private final Runnable mAltModeResizeRunnable = new Runnable() {
++        @Override
++        public void run() {
++            updateSize();
++        }
++    };
 +    private final Runnable mImeSnapshotTicker = new Runnable() {
 +        @Override
 +        public void run() {
@@ -542,14 +576,16 @@ index bae5c4b0..9ed37e08 100644
 +                boolean noOutputGrace = !mImeSnapshotSawOutput && animationDone
 +                    && now - mImeAnimationEndMs >= IME_SNAPSHOT_NO_OUTPUT_GRACE_MS;
 +                boolean ready;
-+                if (mImeSnapshotHiding && mImeHideAltBuffer) {
-+                    // Full-screen TUIs (alternate buffer) repaint the whole screen right after the
-+                    // resize. Reveal their new upper lines as soon as the first repaint arrives,
-+                    // without waiting for the viewport animation to finish, so no large empty gap
-+                    // lingers above the moving old frame.
-+                    ready = (mImeSnapshotHideResized && mImeSnapshotSawOutput)
-+                        || noOutputGrace || elapsed >= IME_SNAPSHOT_MAX_HOLD_MS;
++                if (mImeSnapshotHiding) {
++                    // Normal-buffer hide: the emulator reflows synchronously after the PTY resize
++                    // and the live grid must be panned/aligned with the old snapshot by the
++                    // caller, so the fade can start right away while the viewport grows.
++                    boolean alignedReady = mImeSnapshotResized
++                        && (!mImeSnapshotSawOutput || outputSettled);
++                    ready = alignedReady || noOutputGrace || elapsed >= IME_SNAPSHOT_MAX_HOLD_MS;
 +                } else {
++                    // Show: keep the snapshot opaque until the viewport has finished shrinking so
++                    // the shorter live grid never leaves a blank strip below it.
 +                    ready = animationDone
 +                        && (outputSettled || noOutputGrace || elapsed >= IME_SNAPSHOT_MAX_HOLD_MS);
 +                }
@@ -573,10 +609,40 @@ index bae5c4b0..9ed37e08 100644
      /**
       * Recreate the IME connection outside the current InputConnection callback so Gboard drops
       * any stale composing/context state after OpenCode clears or replaces the prompt itself.
-@@ -2906,6 +3012,12 @@ public final class TerminalView extends View {
+@@ -147,11 +265,17 @@ public final class TerminalView extends View {
+     }
+ 
+     public void setUseTextInputType(boolean useTextInputType) {
+-        if (useTextInputType != mUseTextInputType) {
++        boolean changed = useTextInputType != mUseTextInputType;
++        if (changed) {
+             clearPendingAttachmentPastes();
+             resetImeMirrorState();
+         }
+         mUseTextInputType = useTextInputType;
++        if (changed && !mImeAnimationInProgress && mEmulator != null) {
++            // Entering/leaving OpenCode's alternate screen changes whether the PTY keeps the full
++            // non-IME height while the keyboard is visible.
++            updateSize();
++        }
+     }
+ 
+     /** Paste text from clipboard, keeping the IME mirror synchronized in text input mode. */
+@@ -2906,6 +3030,23 @@ public final class TerminalView extends View {
  
      public void onScreenUpdated(boolean skipScrolling) {
          if (mEmulator == null) return;
++        boolean altNow = mEmulator.isAlternateBufferActive();
++        if (altNow != mLastAltBufferActive) {
++            mLastAltBufferActive = altNow;
++            if (altNow && mImeSnapshot != null && !mImeAnimationInProgress) {
++                clearImeSnapshot();
++            }
++            if (!mImeAnimationInProgress) {
++                removeCallbacks(mAltModeResizeRunnable);
++                post(mAltModeResizeRunnable);
++            }
++        }
 +        if (mImeSnapshot != null && (!mImeSnapshotHiding || mImeSnapshotHideResized)) {
 +            long now = SystemClock.uptimeMillis();
 +            if (!mImeSnapshotSawOutput) mImeSnapshotFirstOutputMs = now;
@@ -586,7 +652,17 @@ index bae5c4b0..9ed37e08 100644
  
          int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
          if (mTopRow < -rowsInHistory) setTopRow(-rowsInHistory);
-@@ -3525,13 +3637,238 @@ public final class TerminalView extends View {
+@@ -2999,7 +3140,8 @@ public final class TerminalView extends View {
+      */
+     public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
+         int column = (int) (event.getX() / mRenderer.mFontWidth);
+-        int row = (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        int panShift = isAltFullRowsMode() ? mImeOverlapPx : 0;
++        int row = (int) ((event.getY() + panShift - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+         if (relativeToScroll) {
+             row += mTopRow;
+         }
+@@ -3525,18 +3667,301 @@ public final class TerminalView extends View {
       */
      @Override
      protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -611,6 +687,38 @@ index bae5c4b0..9ed37e08 100644
      }
  
 +    /**
++     * Called by the root view whenever the extra bottom padding occupied by the IME changes
++     * (including every animation frame). For alternate-screen programs the PTY keeps the full
++     * non-IME height and the grid is simply panned up by this overlap, so keyboard show/hide is a
++     * pure translation with no resize, reflow, snapshot or empty gap.
++     */
++    public void setImeOverlapPx(int overlapPx) {
++        overlapPx = Math.max(0, overlapPx);
++        if (mImeOverlapPx == overlapPx) return;
++        mImeOverlapPx = overlapPx;
++        invalidate();
++    }
++
++    /** OpenCode's alternate screen keeps the full non-IME grid height and pans with the IME. */
++    private boolean isAltFullRowsMode() {
++        return mUseTextInputType && mEmulator != null && mEmulator.isAlternateBufferActive();
++    }
++
++    /** Vertical translation used when drawing the live grid (positive overlap pans it up). */
++    private int getLiveOffsetY() {
++        if (isAltFullRowsMode()) {
++            return -mImeOverlapPx;
++        }
++        if (mImeAnimationInProgress && mImeSnapshotHiding) {
++            return -Math.round((1f - mImeAnimationProgress) * mImeHideTargetOffsetY);
++        }
++        if (mImeAnimationInProgress && mImeSnapshot != null && !mImeSnapshotHiding) {
++            return -Math.round((1f - mImeAnimationProgress) * mImeShowTargetOffsetY);
++        }
++        return 0;
++    }
++
++    /**
 +     * Called by the hosting root view when a synchronized IME insets animation starts (API 30+).
 +     * While it runs the viewport height is animated smoothly by the root padding, so the PTY must
 +     * not be resized every frame.
@@ -627,11 +735,20 @@ index bae5c4b0..9ed37e08 100644
 +        mImeAnimationTargetHeight = Math.max(0, getHeight() + heightDeltaPx);
 +        mImeAnimationEndMs = 0;
 +        mImeAnimationProgress = 0f;
-+        mImeHideAltBuffer = hiding && mEmulator != null && mEmulator.isAlternateBufferActive();
++        boolean altFullRows = isAltFullRowsMode();
++        mImeHideAltBuffer = altFullRows;
 +        mImeSnapshotHiding = hiding;
 +        mImeOldLastNonBlankRow = getLastNonBlankRow();
 +        mImeHideTargetOffsetY = 0;
 +        mImeShowTargetOffsetY = 0;
++        if (altFullRows) {
++            // Full-screen alternate buffer: never resize the PTY for the IME. The grid keeps the
++            // full non-keyboard height and the root padding animation pans it via mImeOverlapPx,
++            // so keyboard show/hide is a continuous translation without reflow or gaps.
++            clearImeSnapshot();
++            invalidate();
++            return;
++        }
 +        int oldRows = mEmulator != null ? mEmulator.mRows : -1;
 +        // Capture the currently visible frame before changing the emulator geometry. It will mask
 +        // the TUI reflow on both show (viewport shrinks) and hide (viewport grows) until the
@@ -654,6 +771,7 @@ index bae5c4b0..9ed37e08 100644
 +                    : lsa + (Math.max(0, mImeOldLastNonBlankRow) + 1) * spacing;
 +                int newGridBottom = lsa + newRows * spacing;
 +                mImeShowTargetOffsetY = Math.min(0, newGridBottom - oldBottom);
++                mImeSnapshotResized = true;
 +            }
 +        }
 +        // For hiding do not resize here: a predictive back gesture can start an IME hide animation
@@ -669,22 +787,26 @@ index bae5c4b0..9ed37e08 100644
 +     */
 +    public void onImeAnimationProgress(float progress) {
 +        mImeAnimationProgress = Math.max(0f, Math.min(1f, progress));
-+        if (!mImeAnimationInProgress || !mImeAnimationHiding || mImeHideTargetApplied) return;
++        if (!mImeAnimationInProgress) return;
++        if (mImeHideAltBuffer) {
++            // Alternate-screen pan mode: only the overlap offset moves; keep drawing every frame.
++            invalidate();
++            return;
++        }
++        if (!mImeAnimationHiding || mImeHideTargetApplied) return;
 +        if (progress >= 0.15f && mEmulator != null && mImeAnimationTargetHeight > 0
 +                && getWidth() > 0 && mTermSession != null) {
 +            mImeHideTargetApplied = true;
 +            mImeSnapshotHideResized = true;
-+            int oldRows = mEmulator.mRows;
++            mImeSnapshotResized = true;
 +            updateSizeForViewport(getWidth(), mImeAnimationTargetHeight);
 +            if (mEmulator != null) {
-+                if (!mImeHideAltBuffer && mImeOldLastNonBlankRow >= 0) {
++                if (mImeOldLastNonBlankRow >= 0) {
 +                    int newLastRow = getLastNonBlankRow();
 +                    int rowDelta = Math.max(0, newLastRow - mImeOldLastNonBlankRow);
 +                    mImeHideTargetOffsetY = rowDelta * mRenderer.mFontLineSpacing;
-+                } else {
-+                    mImeHideTargetOffsetY = Math.max(0, mEmulator.mRows - oldRows)
-+                        * mRenderer.mFontLineSpacing;
 +                }
++                invalidate();
 +            }
 +        }
 +    }
@@ -710,6 +832,7 @@ index bae5c4b0..9ed37e08 100644
 +        mImeSnapshotSawOutput = false;
 +        mImeSnapshotFading = false;
 +        mImeSnapshotHideResized = false;
++        mImeSnapshotResized = false;
 +    }
 +
 +    private void captureImeSnapshot(boolean hiding) {
@@ -727,9 +850,10 @@ index bae5c4b0..9ed37e08 100644
 +            mImeSnapshotStartMs = now;
 +            mImeSnapshotLastOutputMs = now;
 +            mImeSnapshotFirstOutputMs = 0;
-+                mImeSnapshotSawOutput = false;
++            mImeSnapshotSawOutput = false;
 +            mImeSnapshotFading = false;
 +            mImeSnapshotHideResized = false;
++            mImeSnapshotResized = false;
 +            removeCallbacks(mImeSnapshotTicker);
 +            postOnAnimation(mImeSnapshotTicker);
 +        } catch (Throwable ignored) {
@@ -796,6 +920,12 @@ index bae5c4b0..9ed37e08 100644
 +        mImeAnimationTargetHeight = 0;
 +        mImeAnimationProgress = 1f;
 +        mImeAnimationEndMs = SystemClock.uptimeMillis();
++        if (mImeHideAltBuffer) {
++            // Full rows remained unchanged during the pan animation; layout will call updateSize()
++            // with the same effective height and it will be a no-op.
++            invalidate();
++            return;
++        }
 +        // Let the final root padding layout pass settle, then size the PTY to the real height.
 +        // If a layout change already fires onSizeChanged, updateSize() will be a no-op here.
 +        removeCallbacks(mFinishImeAnimationRunnable);
@@ -827,7 +957,17 @@ index bae5c4b0..9ed37e08 100644
          if (viewWidth == 0 || viewHeight == 0 || mTermSession == null) return;
  
          // Set to 80 and 24 if you want to enable vttest.
-@@ -3569,18 +3906,90 @@ public final class TerminalView extends View {
+         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
+-        int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
++        int effectiveHeight = viewHeight;
++        if (isAltFullRowsMode()) {
++            effectiveHeight += mImeOverlapPx;
++        }
++        int newRows = Math.max(4, (effectiveHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+ 
+         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
+@@ -3569,18 +3994,86 @@ public final class TerminalView extends View {
      protected void onDraw(Canvas canvas) {
          if (mEmulator == null) {
              canvas.drawColor(0XFF000000);
@@ -904,12 +1044,8 @@ index bae5c4b0..9ed37e08 100644
  
 -            // render the text selection handles
 -            renderTextSelection();
-+        int offsetY = 0;
-+        if (mImeAnimationInProgress && mImeSnapshotHiding && mImeHideAltBuffer) {
-+            // Alternate-buffer TUIs repaint the full new layout; keep that new grid aligned with
-+            // the still-moving old snapshot (both bottom lines coincide) while it fades in.
-+            offsetY = -Math.round((1f - mImeAnimationProgress) * mImeHideTargetOffsetY);
-+        } else {
++        int offsetY = getLiveOffsetY();
++        if (offsetY == 0) {
 +            boolean panBottom = mImeAnimationInProgress ? !mImeAnimationHiding : mDeferredResizePending;
 +            if (panBottom) {
 +                int gridBottom = mRenderer.mFontLineSpacingAndAscent + mEmulator.mRows * mRenderer.mFontLineSpacing;
@@ -926,12 +1062,33 @@ index bae5c4b0..9ed37e08 100644
      }
  
      public TerminalSession getCurrentSession() {
-@@ -4010,6 +4419,9 @@ public final class TerminalView extends View {
+@@ -3596,7 +4089,8 @@ public final class TerminalView extends View {
+     }
+ 
+     public int getCursorY(float y) {
+-        return (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
++        int panShift = isAltFullRowsMode() ? mImeOverlapPx : 0;
++        return (int) (((y + panShift - 40) / mRenderer.mFontLineSpacing) + mTopRow);
+     }
+ 
+     public int getPointX(int cx) {
+@@ -3607,7 +4101,8 @@ public final class TerminalView extends View {
+     }
+ 
+     public int getPointY(int cy) {
+-        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing);
++        int panShift = isAltFullRowsMode() ? mImeOverlapPx : 0;
++        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing) - panShift;
+     }
+ 
+     public int getTopRow() {
+@@ -4010,6 +4505,10 @@ public final class TerminalView extends View {
      protected void onDetachedFromWindow() {
          super.onDetachedFromWindow();
  
 +        cancelDeferredResize();
 +        removeCallbacks(mFinishImeAnimationRunnable);
++        removeCallbacks(mAltModeResizeRunnable);
 +        clearImeSnapshot();
          removeCallbacks(mImeRestartRunnable);
          mImeRestartPosted = false;
