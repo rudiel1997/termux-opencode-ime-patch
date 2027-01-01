@@ -572,7 +572,7 @@ index 55ef84b8..757d8c06 100644
                      renderer.drawRow(canvasInto, screen, lineObject, palette, firstRowHeightOffset,
                          columns, cursorX, selx1, selx2, cursorShape, reverseVideo);
 diff --git a/terminal-view/src/main/java/com/termux/view/TerminalView.java b/terminal-view/src/main/java/com/termux/view/TerminalView.java
-index bae5c4b0..ffea02d6 100644
+index bae5c4b0..ce9a3a31 100644
 --- a/terminal-view/src/main/java/com/termux/view/TerminalView.java
 +++ b/terminal-view/src/main/java/com/termux/view/TerminalView.java
 @@ -8,7 +8,9 @@ import android.content.ClipDescription;
@@ -770,12 +770,12 @@ index bae5c4b0..ffea02d6 100644
      public int[] getColumnAndRow(MotionEvent event, boolean relativeToScroll) {
          int column = (int) (event.getX() / mRenderer.mFontWidth);
 -        int row = (int) ((event.getY() - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
-+        int panShift = isAltFullRowsMode() ? mImeOverlapPx : 0;
++        int panShift = getAltPanShiftPx();
 +        int row = (int) ((event.getY() + panShift - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
          if (relativeToScroll) {
              row += mTopRow;
          }
-@@ -3525,18 +3681,307 @@ public final class TerminalView extends View {
+@@ -3525,18 +3681,335 @@ public final class TerminalView extends View {
       */
      @Override
      protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -823,10 +823,38 @@ index bae5c4b0..ffea02d6 100644
 +        return emulator != null && emulator.isAlternateBufferActive();
 +    }
 +
++    /**
++     * Pans the full-height OpenCode alternate screen while the keyboard is visible. Normally the
++     * bottom of the grid stays above the keyboard, but when OpenCode moves the terminal cursor to
++     * a focused input in an upper dialog (e.g. /models, /usage), the viewport follows that row so
++     * the modal and its search field stay visible.
++     */
++    private int getAltPanOffsetY() {
++        int overlap = mImeOverlapPx;
++        if (overlap <= 0 || mEmulator == null || mRenderer == null) return 0;
++        int spacing = mRenderer.mFontLineSpacing;
++        if (spacing <= 0) return -overlap;
++        int bottomTop = Math.max(0, Math.round(overlap / (float) spacing));
++        int topRow = bottomTop;
++        if (mEmulator.isCursorEnabled()) {
++            int cursorRow = mEmulator.getCursorRow();
++            if (cursorRow >= 0 && cursorRow < bottomTop) {
++                // Keep three rows of dialog header/title above the focused input row when possible.
++                topRow = Math.max(0, Math.min(bottomTop, cursorRow - 3));
++            }
++        }
++        if (topRow >= bottomTop) return -overlap;
++        return Math.max(-overlap, -Math.round(topRow * spacing));
++    }
++
++    private int getAltPanShiftPx() {
++        return isAltFullRowsMode() ? Math.max(0, -getAltPanOffsetY()) : 0;
++    }
++
 +    /** Vertical translation used when drawing the live grid (positive overlap pans it up). */
 +    private int getLiveOffsetY() {
 +        if (isAltFullRowsMode()) {
-+            return -mImeOverlapPx;
++            return getAltPanOffsetY();
 +        }
 +        if (mImeAnimationInProgress && mImeSnapshotHiding) {
 +            return -Math.round((1f - mImeAnimationProgress) * mImeHideTargetOffsetY);
@@ -1086,7 +1114,7 @@ index bae5c4b0..ffea02d6 100644
  
          if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
              mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
-@@ -3569,18 +4014,86 @@ public final class TerminalView extends View {
+@@ -3569,18 +4042,86 @@ public final class TerminalView extends View {
      protected void onDraw(Canvas canvas) {
          if (mEmulator == null) {
              canvas.drawColor(0XFF000000);
@@ -1112,15 +1140,14 @@ index bae5c4b0..ffea02d6 100644
 +                }
 +                drawImeSnapshotLayer(canvas, snapshot, 255);
 +                return;
-             }
++            }
 +            drawLiveTerminal(canvas);
 +            drawImeSnapshotLayer(canvas, snapshot, alpha);
 +            return;
 +        }
 +        drawLiveTerminal(canvas);
 +    }
- 
--            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
++
 +    /**
 +     * Draws the captured pre-transition frame over the resized terminal. The snapshot is shifted
 +     * with the eased viewport progress so at the end of the animation its last content line is
@@ -1145,7 +1172,7 @@ index bae5c4b0..ffea02d6 100644
 +                canvas.drawRect(0, Math.max(0, bottom), w, h, mImeSnapshotCoverPaint);
 +            } else if (offsetY < 0) {
 +                canvas.drawRect(0, 0, w, Math.min(h, -offsetY), mImeSnapshotCoverPaint);
-+            }
+             }
 +        }
 +        mImeSnapshotPaint.setAlpha(alpha);
 +        int saveCount = offsetY != 0 ? canvas.save() : -1;
@@ -1153,7 +1180,8 @@ index bae5c4b0..ffea02d6 100644
 +        canvas.drawBitmap(snapshot, 0, 0, alpha >= 255 ? null : mImeSnapshotPaint);
 +        if (saveCount >= 0) canvas.restore();
 +    }
-+
+ 
+-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
 +    private void drawLiveTerminal(Canvas canvas) {
 +        // render the terminal view and highlight any selected text
 +        int[] sel = mDefaultSelectors;
@@ -1181,27 +1209,27 @@ index bae5c4b0..ffea02d6 100644
      }
  
      public TerminalSession getCurrentSession() {
-@@ -3596,7 +4109,8 @@ public final class TerminalView extends View {
+@@ -3596,7 +4137,8 @@ public final class TerminalView extends View {
      }
  
      public int getCursorY(float y) {
 -        return (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
-+        int panShift = isAltFullRowsMode() ? mImeOverlapPx : 0;
++        int panShift = getAltPanShiftPx();
 +        return (int) (((y + panShift - 40) / mRenderer.mFontLineSpacing) + mTopRow);
      }
  
      public int getPointX(int cx) {
-@@ -3607,7 +4121,8 @@ public final class TerminalView extends View {
+@@ -3607,7 +4149,8 @@ public final class TerminalView extends View {
      }
  
      public int getPointY(int cy) {
 -        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing);
-+        int panShift = isAltFullRowsMode() ? mImeOverlapPx : 0;
++        int panShift = getAltPanShiftPx();
 +        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing) - panShift;
      }
  
      public int getTopRow() {
-@@ -4010,6 +4525,10 @@ public final class TerminalView extends View {
+@@ -4010,6 +4553,10 @@ public final class TerminalView extends View {
      protected void onDetachedFromWindow() {
          super.onDetachedFromWindow();
  
