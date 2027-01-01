@@ -53,6 +53,13 @@ Los parches de esta línea se aplican sobre `termux/termux-app` `e2b18af` (rende
    - `TerminalView.java`: usa el helper en `syncCursorFromPromptCaret()`, `verifyExpectedCaret()` y el mapeo del toque.
    - `ImePromptTextTest.java`: test de regresión con fila completa de 43 columnas + espacio consumido (también fila exacta sin espacio, fila corta con espacio y wrap con fila siguiente).
 
+9. **Transiciones de teclado IME (parche `0009-termux-ime-keyboard-transitions.patch`)**:
+   - `TermuxActivity`: mantiene `decorFitsSystemWindows=true` y flags legacy `SYSTEM_UI_FLAG_LAYOUT_STABLE | LAYOUT_FULLSCREEN | LAYOUT_HIDE_NAVIGATION`, y llama a `TermuxActivityRootView.enableEdgeToEdgeInsets()`. No se registra ningún `WindowInsetsAnimation.Callback` para no reactivar el peek predictivo del gesto de atrás en Android 17.
+   - `TermuxActivityRootView`: su `OnApplyWindowInsetsListener` detecta el cambio del inset IME y anima `paddingBottom` con el `Choreographer` propio: mostrar 206 ms ease-out cuadrático (`1-(1-t)^2`), ocultar 310 ms ease-out cúbico (`1-(1-t)^3`), avisando a `TerminalView` con `onImeAnimationStart/Progress/End`. Los insets repetidos se ignoran; la barra de teclas extra y el teclado se mueven sincronizados.
+   - `TerminalView`: antes de cambiar la geometría del emulador captura el frame visible a un bitmap (`mImeSnapshot`). Al mostrar redimensiona el PTY de inmediato y al ocultar lo hace al 15 % de la animación (`onImeAnimationProgress`), usando `TerminalResizePolicy` para diferir/coalescer shrinks y `TerminalBuffer`/`TerminalRenderer` para que el fondo se pinte siempre. El snapshot se dibuja con desplazamiento proporcional al progreso de la animación y alineado por la última línea de contenido (rejilla en buffer alternativo/OpenCode; última fila con texto en buffer normal/dashboard). El paso a la pantalla nueva es un crossfade de ~110 ms (`mImeSnapshotFade*`) que empieza cuando la animación terminó y la salida se asentó (65 ms de silencio, 120 ms desde la primera salida si hay streaming, u 80 ms tras la animación si no hubo salida; en ocultar con buffer alternativo empieza en cuanto llega el primer repintado). Los huecos fuera del snapshot se rellenan con el color de fondo dominante (`analyzeImeSnapshot`), y en ocultar el grid nuevo se desplaza alineado con el bloque anterior mientras dura la animación.
+   - `TerminalResizePolicy` + `TerminalResizePolicyTest`: decisiones puras de resize/pan (`shouldPanBottomOnShrink`, `bottomPanOffsetPx`).
+   - `TerminalRowCache`: `RenderNode` con bounds fijos por fila (`nodeWidth`/`nodeHeight`) para que los cambios de altura del viewport durante la animación no invaliden la caché.
+
 ## Flujo general
 
 ```text

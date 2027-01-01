@@ -92,7 +92,9 @@ git apply --check /ruta/a/termux-opencode-ime-patch/patches/0007-termux-drawer-c
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0007-termux-drawer-catppuccin.patch
 git apply --check /ruta/a/termux-opencode-ime-patch/patches/0008-termux-resume-rowcache-ime-wrap-caret.patch
 git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0008-termux-resume-rowcache-ime-wrap-caret.patch
-git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt + drawer + resume/wrap fixes"
+git apply --check /ruta/a/termux-opencode-ime-patch/patches/0009-termux-ime-keyboard-transitions.patch
+git apply --3way /ruta/a/termux-opencode-ime-patch/patches/0009-termux-ime-keyboard-transitions.patch
+git add -A && git commit -m "feat(ime): attach clipboard images and picked files + agent-agnostic prompt + drawer + resume/wrap fixes + keyboard transitions"
 ```
 
 Si el PR `#5238` ya está en `master`, salta el paso del 0001 y aplica el 0002 con `--3way`; retira del parche las partes que upstream ya implemente.
@@ -166,6 +168,15 @@ Conserva íntegras las piezas del espejo IME:
 - `wrap()` con oportunidades de corte tras espacios y puntuación (`[ ] ( ) { } - . , : ; ! ? / \` y variantes Unicode comunes), sin romper símbolos como `_ = @ ~ + * & % $ # ^ | < > ' "`.
 - `isCompactPasteText()`/`mirrorPasteText()`, `findPastedTokens()`, `pastedTokenContainingOffset()`, `pastedTokenEndingAt()`, `pastedTokenBeforeCursor()`, `expandDeletionOverPastedTokens()`, `deletionUnitCount()`, `previousCursorOffset()`, `nextCursorOffset()`.
 - `reconstructRenderedLines()` con soporte de wrap suave tras puntuación sin insertar espacio fantasma.
+
+### Transiciones de teclado (`parche 0009`)
+
+Conserva íntegras estas piezas al actualizar `TermuxActivity`, `TermuxActivityRootView` y `TerminalView`:
+
+- `TermuxActivity`: flags legacy edge-to-edge y `setDecorFitsSystemWindows(true)`; no registres `WindowInsetsAnimation.Callback`.
+- `TermuxActivityRootView`: `enableEdgeToEdgeInsets()`, animación Choreographer del padding IME (206/310 ms), `OnApplyWindowInsetsListener` que detecta el cambio de inset y llama a `onImeAnimationStart/Progress/End`.
+- `TerminalView`: snapshot unificado `mImeSnapshot` (captura/alineado por contenido/relleno de fondo/crossfade), `mImeSnapshotHiding`/`mImeSnapshotHideResized`, `onScreenUpdated()` registrando la salida para el fundido, `getLastNonBlankRow()` y la lógica de resize de show/hide.
+- `TerminalResizePolicy.java`/`TerminalResizePolicyTest.java`, `TerminalBuffer.mRenderGeneration` en `setOrClearEffect` y el `TerminalRowCache` con bounds fijos por fila.
 
 ### Adjuntos de imágenes (`parche 0004`)
 

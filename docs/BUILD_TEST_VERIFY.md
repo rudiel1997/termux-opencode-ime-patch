@@ -8,11 +8,11 @@ JAVA_HOME=/data/data/com.termux/files/usr/lib/jvm/java-17-openjdk \
   --offline --console=plain
 ```
 
-Resultado esperado en la referencia `036ac161`:
+Resultado esperado en la referencia `e30a9b82`:
 
-- `:terminal-view`: **27 tests** (`ImePromptTextTest` 18 + `ImeImageAttachmentTest` 9), 0 fallos.
+- `:terminal-view`: **29 tests** (`ImePromptTextTest` 18 + `ImeImageAttachmentTest` 9 + `TerminalResizePolicyTest` 2), 0 fallos.
 - `:terminal-emulator`: **229 tests**, 0 fallos (incluye `KittyGraphicsTest`, `KittyPlacementLayerTest` y `DecSetTest`).
-- Total local: **256 tests**, 0 fallos.
+- Total local: **258 tests**, 0 fallos.
 
 `:app:testDebugUnitTest` en Termux/arm64 falla por el `aapt2` Linux x86_64 que descarga Gradle; esa tarea se valida en CI Linux. Para comprobar solo la compilación Java de la app en Termux puede usarse el `aapt2` de Termux:
 
@@ -32,7 +32,7 @@ El workflow `patches/0003-ci-official-kitty-build.patch`:
 
 Al pushear a la rama se disparan también runs `pull_request` duplicados si hay PR abierto; se pueden cancelar los `pull_request` dejando solo los `push`.
 
-Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc`, `e3441792` y `036ac161` aún no tienen run de CI propio):
+Runs de referencia históricos (`714e216f`; los commits `c3a1f18f`, `9abc29c0`, `026474dc`, `e3441792`, `036ac161` y `e30a9b82` aún no tienen run de CI propio):
 
 - Build push: `50519908403` — success (`apt-android-7` y `apt-android-5`).
 - Unit tests push: `50519908367` — success (incluye `:app:testDebugUnitTest`).
@@ -85,19 +85,19 @@ Comprobaciones mínimas:
 |---|---|
 | package | `com.termux` |
 | versionCode | `1002` (referencia de esta línea; si el instalado es mayor, subir antes de instalar) |
-| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+resume-ime-wip`) |
+| versionName | `0.118.3+<sha>` (referencia validada localmente `0.118.3+keyboard-ime-final`; la build `e30a9b82` usa `0.118.3+keyboard-ime-final`) |
 | ABI | solo `arm64-v8a` (o al menos contiene `arm64-v8a` y es la que se instala) |
 | Firma | v1+v2, certificado SHA-256 `b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1` |
-| Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt` y `caretOffsetAtVisualColumn` en alguna `classes*.dex` |
+| Código IME | `isPromptPlaceholderLine`, `mHiddenPromptUi`, `findPastedTokens`, `findPromptBorderPrefix`, `isPromptShapeAt`, `caretOffsetAtVisualColumn`, `onImeAnimationStart` y `mImeSnapshot` en alguna `classes*.dex` |
 | Código dashboard/drawer | `openDashboardSession` y `session_detail` en alguna `classes*.dex`; recursos `drawer_title`, `ui_drawer_accent`, `drawer_background` en el APK |
 | Código Kitty/rendimiento | `KittyImageCache`, `KittyPlacement`, `TerminalRowCache`, `readImageBytes` y `hasDisplayList` en alguna `classes*.dex` |
 | Código adjuntos de imágenes | `ImeImageAttachment`, `ImagePasteBridge` y `Api25ImageContent` en alguna `classes*.dex` |
 | Código selector de archivos | `AndroidFilePathResolver`, `enqueuePickedFiles` y `attachFilesFromPicker` en alguna `classes*.dex` |
-| SHA-256 de referencia | `fa876a78d2e5daed2e1de653d78bb40005557c3ac36c2cbe6cd968cea2a9807e` |
+| SHA-256 de referencia | `d350b4d386ec08111b2b44403dc285a61f6e8fb82dc89d022b910a053a5df356` |
 
 ## 5. Instalación segura
 
-1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-resume-ime-wip-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-drawer-wip-arm64.apk`, `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk`, `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
+1. Copia **solo** el APK final a `/sdcard/Download/termux-ime-opencode-1002-keyboard-ime-final-arm64.apk` (o nombre equivalente). El APK histórico con Launcher `/sdcard/Download/termux-ime-opencode-1002-fix-arm64.apk` y las builds previas `termux-ime-opencode-1002-drawer-wip-arm64.apk`, `termux-ime-opencode-1002-agent-prompt-wip-arm64.apk`, `termux-ime-opencode-1002-attach-files-wip-arm64.apk`, `termux-ime-opencode-1002-image-paste-wip-arm64.apk` se conservan como respaldo, pero no son esta build.
 2. Instálalo manualmente desde Android encima de la build actual. **Nunca desinstales ni borres datos.** Si el `versionCode` instalado es mayor que 1002 (por ejemplo una build previa 1020), Android rechazará la instalación: en ese caso sube `versionCode` en el fork y recompila.
 3. No uses `adb install` en el mismo dispositivo donde corre la sesión OpenCode del agente; mataría la sesión.
 4. Verifica que el APK instalado coincide byte a byte:
@@ -106,7 +106,7 @@ Comprobaciones mínimas:
 adb shell dumpsys package com.termux | grep -E 'versionName=|versionCode=|lastUpdateTime=|firstInstallTime='
 P=$(adb shell pm path com.termux | head -1 | sed 's/^package://')
 adb exec-out cat "$P" | sha256sum
-sha256sum /sdcard/Download/termux-ime-opencode-1002-resume-ime-wip-arm64.apk
+sha256sum /sdcard/Download/termux-ime-opencode-1002-keyboard-ime-final-arm64.apk
 ```
 
 ## 6. Matriz de pruebas reales (ADB + pantalla)
@@ -137,6 +137,17 @@ Precondiciones: dispositivo arm64 con Termux/OpenCode instalados, Gboard visible
 1. **Volver del reposo:** con OpenCode mostrando varias filas de contenido (y repetir con Gboard visible y oculto), bloquea/apaga la pantalla con el botón de encendido, espera ~5–10 s y desbloquea volviendo a Termux. Todas las filas deben redibujarse completas; no debe quedar un bloque negro entre la barra de pestañas y la línea de estado/prompt. Repetir 3 veces y probar también cambiando de app y volviendo.
 2. **Espacio al final exacto del renglón:** en el prompt de OpenCode, escribe hasta que la última palabra termine justo en la última columna útil del renglón (sin que haga salto automático) y pulsa espacio. La barra de Gboard debe pasar a sugerencias de la **palabra siguiente** (no quedarse en `queda / quedan / quedarán` ni formas de la palabra anterior). Continúa escribiendo la siguiente palabra: debe pasar al renglón siguiente y las sugerencias deben actualizarse con normalidad.
 3. Repetir el paso 2 en un renglón intermedio, con palabras con acentos (`acción`, `después`) y tras pulsar Backspace para volver al límite del renglón; probar también tocar al final de la línea y seguir escribiendo. Comprobar que el espejo no pierde el espacio ni duplica texto.
+
+### 6.0.2 Transiciones de teclado (`e30a9b82`, parche 0009)
+
+> **Validación registrada:** en dispositivo con OpenCode 2.7.0 y dashboard de shell; el usuario confirmó en `anim10` «ha mejorado bastante, la zona negra ya aparece solo unos milisegundos». La build final `e30a9b82` solo elimina los logs temporales y el sondeo `.ime_probe`.
+
+1. Con OpenCode mostrando varias filas de conversación, oculta Gboard con la tecla de teclado de extra keys: el bloque de contenido debe bajar pegado al teclado/extra keys sin saltar; en cuanto OpenCode repinta (~120 ms) las líneas nuevas aparecen con un fundido alineado abajo y la animación termina sin hueco grande. El destello de fondo superior (color `#080808` de OpenCode) debe durar solo unos frames; no debe verse texto descuadrado ni un salto de layout.
+2. Vuelve a mostrar Gboard: el snapshot debe subir con el teclado y, al terminar la animación (~206 ms), fundirse con el layout corto alineado por la última línea/prompt, sin hueco ni duplicado de texto.
+3. Repite 3–4 ciclos rápidos seguidos (y uno mientras OpenCode está respondiendo/generando): no debe quedar el snapshot viejo colgado 1,2 s ni aparecer una banda negra grande; con streaming continuo el fundido debe empezar ~120 ms tras el primer repintado.
+4. Haz el gesto de atrás lento sin soltar: el teclado no debe bajar ni moverse la interfaz hasta completar el gesto; al soltar debe ocultarse con la misma transición suave.
+5. Repite ocultar/mostrar en el dashboard de shell (`termux-dashboard`): al ocultar, el dashboard debe desplazar solo lo necesario (~5 filas) y el cartel grande `TERMUX` debe aparecer arriba con fundido; al mostrar, debe desaparecer sin hueco negro ni salto.
+6. En `logcat`, con la build final no debe haber líneas `ImeAnim` (logs temporales retirados) ni archivo `.ime_probe`.
 
 ### 6.1 Placeholder de sesión nueva
 
@@ -244,7 +255,7 @@ Mediciones de referencia de esta línea:
 
 ### 6.8 Logs/privacidad
 
-- Con la preferencia *Debugging → Terminal View Key Logging* apagada (default) y `log_level` Normal, `adb logcat` no debe mostrar líneas `IME:` ni `TerminalView`.
+- Con la preferencia *Debugging → Terminal View Key Logging* apagada (default) y `log_level` Normal, `adb logcat` no debe mostrar líneas `IME:`, `TerminalView` ni `ImeAnim`; la build final tampoco escribe `.ime_probe`.
 - No hace falta activar logs para usar la app; solo para diagnosticar un fallo futuro.
 
 ## 7. Cómo capturar evidencia sin ensuciar el dispositivo
