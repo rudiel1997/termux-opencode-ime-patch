@@ -119,7 +119,7 @@ say "Si aún aparece \"termux_dashboard_menu: command not found\", es de la sesi
 say "antigua que ya estaba abierta: pulsa \"Inicio\" para abrir el dashboard nuevo."
 say ""
 if ! command -v sqlite3 >/dev/null 2>&1; then
-    say "Opcional: para ver las sesiones recientes de OpenCode ejecuta: pkg install sqlite3"
+    say "Para ver las sesiones recientes de OpenCode instala: pkg install sqlite"
 fi
 if ! command -v termux-battery-status >/dev/null 2>&1; then
     say "Opcional: para batería e IP instala la app Termux:API y ejecuta: pkg install termux-api"

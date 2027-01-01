@@ -131,7 +131,7 @@ El APK queda en `app/build/outputs/apk/debug/`; verifícalo con `bash scripts/ve
   curl -fsSL https://raw.githubusercontent.com/rudiel1997/termux-opencode-ime-patch/main/extras/termux-home/instalar.sh | bash
   ```
 
-  Después pulsa **Inicio** en el menú lateral o ejecuta `source ~/.bashrc && termux-dashboard`. El instalador conserva una configuración existente y no duplica el fragmento de `.bashrc`. El dashboard de shell muestra un cartel grande `TERMUX` centrado sobre la cabecera de doble línea. La configuración por defecto de `extra-keys`/`extra-keys-shell` se mantiene en una sola fila.
+  Después pulsa **Inicio** en el menú lateral o ejecuta `source ~/.bashrc && termux-dashboard`. Para que aparezcan las sesiones recientes de OpenCode instala `pkg install sqlite` (el comando es `sqlite3`, pero el paquete de Termux se llama `sqlite`) y pulsa `r` en el dashboard. El instalador conserva una configuración existente y no duplica el fragmento de `.bashrc`. El dashboard de shell muestra un cartel grande `TERMUX` centrado sobre la cabecera de doble línea. La configuración por defecto de `extra-keys`/`extra-keys-shell` se mantiene en una sola fila.
 
 ## Reglas de oro para actualizar Termux sin romper la instalación
 

@@ -19,6 +19,16 @@ Después, pulsa **Inicio** en el menú lateral o ejecuta `source ~/.bashrc && te
 Si el aviso de comando no encontrado viene de una sesión que ya estaba abierta, pulsa
 **Inicio** para abrir una sesión de dashboard nueva.
 
+Para que aparezcan las sesiones recientes de OpenCode instala también el cliente de SQLite
+(el paquete de Termux se llama `sqlite`, aunque el comando sea `sqlite3`):
+
+```bash
+pkg install sqlite
+```
+
+Después pulsa `r` en el dashboard o vuelve a abrirlo. Si falta `sqlite3`, el dashboard
+muestra `(sin sesiones)` aunque OpenCode tenga sesiones guardadas.
+
 ## Instalación manual
 
 Si prefieres copiar los archivos a mano, cópialos a tu `$HOME` y dale permisos de ejecución a los tres comandos:
